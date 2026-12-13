@@ -324,5 +324,6 @@ npm run perf
 | 23 | Vercel 公开发布与线上验收 | [报告](docs/reports/dispatch-23.md) |
 | 24 | [存储安全、并发更新与 Agent 请求精简](docs/24-state-safety.md) | [报告](docs/reports/dispatch-24.md) |
 | 25 | [Agent 商品范围与证据](docs/25-agent-scope.md) | [报告](docs/reports/dispatch-25.md) |
+| 26 | [Agent 编排器模块化](docs/26-agent-orchestration.md) | [报告](docs/reports/dispatch-26.md) |
 
 > 报告是**过程记录**，写的是当时实测到的数字。数据集在 Dispatch 6、8、11 调整过，所以早期报告里的某些数值与当前不同——这是刻意保留的，回改会把"当时确实测到这个数"变成事后修饰。当前数值以最新报告和应用本身为准。
