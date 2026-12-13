@@ -39,6 +39,11 @@ export class AnswerContextBuilder {
   }
 
   add(outcome: RunToolOutcome): void {
+    if (outcome.status === 'unsupported') {
+      const message = [outcome.reason, outcome.suggestion].filter(Boolean).join(' ');
+      if (!this.gaps.some((gap) => gap.message === message)) this.gaps.push({ message, links: [] });
+      return;
+    }
     if (outcome.status !== 'ok' && outcome.status !== 'empty') return;
     for (const source of outcome.meta.dataSources) this.dataSources.add(source);
     for (const note of outcome.meta.notes ?? []) if (!this.notes.includes(note)) this.notes.push(note);

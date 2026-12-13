@@ -15,6 +15,15 @@ export const channelSchema = z
   .default(null)
   .describe('Restrict to one attributed channel. null = all channels.');
 
+// Product arguments are accepted here so that inherited selections reach
+// the tool and are explicitly declined before any site data is loaded.
+export const unsupportedProductFilters = {
+  products: z.array(z.string().trim().min(1).max(80)).max(20).optional()
+    .describe('Product-level reporting is unavailable. Use get_product_performance.'),
+  productId: z.string().min(1).max(80).optional()
+    .describe('Not supported. Use get_product_performance for individual products.'),
+};
+
 export const TRAFFIC_SOURCE = `fixture:traffic (NorthTrail demo data, ${DEMO_WINDOW.start}..${DEMO_WINDOW.end}, UTC)`;
 
 export function messageFrom(cause: unknown, fallback: string): string {

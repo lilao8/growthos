@@ -20,7 +20,7 @@ import type { AgentFinding, AuditRef, ProvidedState } from '@/services/agent-too
 import type { TrafficRepository } from '@/repositories/traffic-repository';
 import { AnswerContextBuilder, type ToolGap } from './answer-context';
 import type { AgentMessage, ModelClient, ToolCall, ToolSpec } from './model';
-import { systemPrompt } from './prompt';
+import { BUDGET_NUDGE, systemPrompt } from './prompt';
 import {
   applyScopeUpdate,
   SCOPE_TOOL_DESCRIPTION,
@@ -55,9 +55,6 @@ export interface AgentLimits {
  * tool is not run at all.
  */
 const MIN_TOOL_RESULT_CHARS = 1_500;
-
-const BUDGET_NUDGE =
-  'The input budget for this question has been reached. Do not call more tools. Answer now with what you have, and list what you could not check as gaps.';
 
 /** Share of the turn's input budget kept free for answering and one correction. */
 const ANSWER_RESERVE_SHARE = 0.1;
@@ -190,14 +187,17 @@ const ACCEPTED_FIELDS = new Map(
 
 /** Fields of the current scope a data tool accepts, filled in only when the call omits them. */
 export function applyScope(name: string, input: unknown, scope: ConversationScope): unknown {
-  if (input === null || typeof input !== 'object' || Array.isArray(input)) return input;
+  // The registry treats a null argument as an empty object. Apply scope first.
+  if (input === null) input = {};
+  if (typeof input !== 'object' || Array.isArray(input)) return input;
   const accepted = ACCEPTED_FIELDS.get(name);
   if (accepted === undefined) return input;
   const filled: Record<string, unknown> = { ...(input as Record<string, unknown>) };
   if (accepted.has('range') && !('range' in filled)) filled['range'] = scope.range;
   if (accepted.has('channel') && !('channel' in filled)) filled['channel'] = scope.channel;
-  const narrowsByText = 'query' in filled && filled['query'] !== null;
-  if (accepted.has('products') && !('products' in filled) && !narrowsByText && scope.products.length > 0) {
+  const narrowsByText = typeof filled['query'] === 'string' && filled['query'].trim() !== '';
+  const defaultsToAll = !('products' in filled) || (Array.isArray(filled['products']) && !filled['products'].length);
+  if (accepted.has('products') && defaultsToAll && !narrowsByText && scope.products.length > 0) {
     filled['products'] = [...scope.products];
   }
   return filled;
@@ -464,8 +464,11 @@ export async function runAgentTurn(
   if (deps.signal?.aborted === true) turn.abort();
   deps.signal?.addEventListener('abort', onOuterAbort, { once: true });
 
-  let scope = input.scope;
-  const context = new AnswerContextBuilder(deps.state.value.products);
+  const catalogue = deps.state.value.products;
+  const initial = applyScopeUpdate(input.scope, {}, catalogue);
+  let scope = initial.status === 'ok' ? initial.scope : input.scope;
+  let scopeBlocked = initial.status !== 'ok';
+  let context = new AnswerContextBuilder(catalogue);
   const toolCalls: ToolCallRecord[] = [];
   const notes: string[] = [];
   let issues: AnswerIssue[] = [];
@@ -558,10 +561,20 @@ export async function runAgentTurn(
   const runCall = async (call: ToolCall, allowance: number): Promise<string> => {
     const parsed = parseArguments(call.arguments);
     if (call.name === SCOPE_TOOL_NAME) {
-      const result = parsed.ok ? applyScopeUpdate(scope, parsed.value) : { status: 'invalid-input' as const, issues: [parsed.message] };
+      const result = parsed.ok ? applyScopeUpdate(scope, parsed.value, catalogue) : { status: 'invalid-input' as const, issues: [parsed.message] };
+      const wasBlocked = scopeBlocked;
+      scopeBlocked = result.status !== 'ok';
+      // A model can narrow the scope after an earlier call in the same batch.
+      // Keep the execution log but never rank or cite the previous selection.
       if (result.status === 'ok') {
+        if (wasBlocked || JSON.stringify(result.scope.products) !== JSON.stringify(scope.products)) {
+          context = new AnswerContextBuilder(catalogue);
+        }
         scope = result.scope;
         onEvent({ type: 'scope', scope, window: scopeWindow(scope) });
+      } else {
+        context = new AnswerContextBuilder(catalogue);
+        context.add({ status: 'unsupported', reason: 'The scope could not be applied.', suggestion: 'Check the range, channel and unique product selection.' });
       }
       const record: ToolCallRecord = {
         id: call.id,
@@ -580,6 +593,12 @@ export async function runAgentTurn(
     let outcome: RunToolOutcome;
     if (!parsed.ok) {
       outcome = { status: 'invalid-input', issues: [parsed.message] };
+    } else if (scopeBlocked && ACCEPTED_FIELDS.has(call.name)) {
+      outcome = {
+        status: 'unsupported',
+        reason: 'The requested scope is unresolved. No data was queried.',
+        suggestion: 'Correct the scope using a unique product name or SKU before querying again.',
+      };
     } else {
       try {
         outcome = await withTimeout(

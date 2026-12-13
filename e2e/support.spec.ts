@@ -39,3 +39,17 @@ test('the Agent links the full support total to the unfiltered ticket list', asy
   await link.click();
   await expect(page.getByTestId('support-count')).toHaveText('12 tickets · 2026-08-02 — 2026-08-31');
 });
+
+test('a support SKU follow-up cannot silently become a site funnel', async ({ page }) => {
+  await gotoReady(page, '/agent');
+  await page.getByTestId('agent-example-2').click();
+  await page.getByRole('button', { name: '只看 Ridgeline 2P 呢？' }).click();
+  await expect(page.getByTestId('agent-turn')).toHaveCount(2);
+  await page.getByTestId('agent-question').fill('它的漏斗呢？');
+  await page.getByTestId('agent-ask').click();
+  const turn = page.getByTestId('agent-turn').nth(2);
+  await expect(turn.getByTestId('agent-turn-scope')).toContainText('prd_ridgeline_2p_tent');
+  await expect(turn.getByTestId('agent-tool-gap')).toContainText('per session');
+  await expect(turn.getByTestId('agent-finding')).toHaveCount(0);
+  await expect(turn.locator('a[href^="/funnel"]')).toHaveCount(0);
+});

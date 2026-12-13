@@ -1,3 +1,4 @@
+import { resolveProduct, type CatalogueProduct } from '@/domain/product-lookup';
 import { z } from 'zod';
 import { mergeScope, type ConversationScope, type ScopeUpdate } from '@/domain/agent/scope';
 import { DEMO_RANGE_DAYS } from '@/domain/demo-window';
@@ -15,7 +16,8 @@ export const scopeUpdateInput = z
   .strictObject({
     range: z.literal(DEMO_RANGE_DAYS).optional(),
     channel: z.enum(CHANNELS).nullable().optional(),
-    products: z.array(z.string().min(1).max(80)).max(20).optional(),
+    products: z.array(z.string().trim().min(1).max(80)).max(20).optional()
+    .describe('Use product IDs, SKUs, full names or unique title prefixes. An empty list resets to all products.'),
   })
   .describe(
     'Record a change the user made to the analysis conditions. Include only what changed; channel null widens back to all channels.',
@@ -28,7 +30,11 @@ export type ScopeToolResult =
   | { status: 'ok'; scope: ConversationScope }
   | { status: 'invalid-input'; issues: string[] };
 
-export function applyScopeUpdate(scope: ConversationScope, raw: unknown): ScopeToolResult {
+export function applyScopeUpdate(
+  scope: ConversationScope,
+  raw: unknown,
+  catalogue: readonly CatalogueProduct[],
+): ScopeToolResult {
   const parsed = scopeUpdateInput.safeParse(raw ?? {});
   if (!parsed.success) {
     return {
@@ -39,6 +45,14 @@ export function applyScopeUpdate(scope: ConversationScope, raw: unknown): ScopeT
   const update: ScopeUpdate = {};
   if (parsed.data.range !== undefined) update.range = parsed.data.range;
   if (parsed.data.channel !== undefined) update.channel = parsed.data.channel;
-  if (parsed.data.products !== undefined) update.products = parsed.data.products;
+  const ids = new Set<string>();
+  for (const key of parsed.data.products ?? scope.products) {
+    const product = resolveProduct(key, catalogue);
+    if (!product) {
+      return { status: 'invalid-input', issues: ['Select a unique product using its SKU or full name.'] };
+    }
+    ids.add(product.id);
+  }
+  update.products = [...ids];
   return { status: 'ok', scope: mergeScope(scope, update) };
 }

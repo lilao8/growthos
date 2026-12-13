@@ -10,7 +10,7 @@ import { ANALYTICS_THRESHOLDS } from '@/domain/recommendations/config';
 import type { AnalyticsTotals, ChannelRow } from '@/domain/analytics/channel-metrics';
 import type { Channel } from '@/domain/types';
 import { loadAnalytics } from '@/services/analytics-service';
-import { channelSchema, messageFrom, rangeSchema, scopedId, TRAFFIC_SOURCE } from './shared';
+import { channelSchema, messageFrom, rangeSchema, scopedId, TRAFFIC_SOURCE, unsupportedProductFilters } from './shared';
 import type { AgentFinding, AgentTool, ComparedMetric, Gap, ToolOutcome } from './types';
 
 /**
@@ -21,6 +21,7 @@ import type { AgentFinding, AgentTool, ComparedMetric, Gap, ToolOutcome } from '
  */
 
 export const channelPerformanceInput = z.strictObject({
+  ...unsupportedProductFilters,
   range: rangeSchema,
   channel: channelSchema,
   compare: z
@@ -106,6 +107,13 @@ export const channelPerformanceTool: AgentTool<ChannelPerformanceInput, ChannelP
   readOnly: true,
   input: channelPerformanceInput,
   async execute(input, context): Promise<ToolOutcome<ChannelPerformanceData>> {
+    if (input.productId !== undefined || input.products?.length) {
+      return {
+        status: 'unsupported',
+        reason: 'The channel report covers all products and cannot describe one SKU.',
+        suggestion: 'Use get_product_performance with the product and an optional channel.',
+      };
+    }
     const windows = comparableWindows(input.range, DEMO_AS_OF, DEMO_WINDOW);
     const deps = { traffic: context.traffic };
 

@@ -14,7 +14,7 @@ import { funnelRecommendations as funnelTasks } from '@/domain/recommendations/a
 import { ANALYTICS_THRESHOLDS } from '@/domain/recommendations/config';
 import type { Channel } from '@/domain/types';
 import { loadFunnel } from '@/services/funnel-service';
-import { channelSchema, messageFrom, rangeSchema, scopedId, TRAFFIC_SOURCE } from './shared';
+import { channelSchema, messageFrom, rangeSchema, scopedId, TRAFFIC_SOURCE, unsupportedProductFilters } from './shared';
 import type { AgentFinding, AgentTool, ComparedMetric, Gap, ToolOutcome } from './types';
 
 /**
@@ -28,13 +28,10 @@ import type { AgentFinding, AgentTool, ComparedMetric, Gap, ToolOutcome } from '
  */
 
 export const funnelInput = z.strictObject({
+  ...unsupportedProductFilters,
   range: rangeSchema,
   channel: channelSchema,
   compare: z.boolean().default(true).describe('Also return the preceding window of the same length.'),
-  productId: z
-    .string()
-    .optional()
-    .describe('Not supported: funnel stages are not recorded per product. Use get_product_performance.'),
 });
 
 export type FunnelInput = z.infer<typeof funnelInput>;
@@ -114,7 +111,7 @@ export const funnelTool: AgentTool<FunnelInput, FunnelData> = {
   readOnly: true,
   input: funnelInput,
   async execute(input, context): Promise<ToolOutcome<FunnelData>> {
-    if (input.productId !== undefined) {
+    if (input.productId !== undefined || input.products?.length) {
       return {
         status: 'unsupported',
         reason:

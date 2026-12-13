@@ -5,6 +5,7 @@ import { looksLikeActionRequest } from '@/domain/agent/intent';
 import { rankFindings, type EvidenceStrength } from '@/domain/agent/priority';
 import type { Priority } from '@/domain/types';
 import type { AgentMessage, ModelClient, ModelTurn, ToolCall, ToolSpec } from './model';
+import { BUDGET_NUDGE } from './prompt';
 import { SCOPE_TOOL_NAME } from './scope-tool';
 
 /**
@@ -39,7 +40,8 @@ export function createScriptedModel(id: string, step: ScriptStep): ModelClient {
 
 /** Instructions GrowthOS itself adds as user messages; not the visitor's question. */
 function isSystemNudge(content: string): boolean {
-  return content.startsWith('Your answer did not pass validation') || content.startsWith('No more tool calls');
+  return content.startsWith('Your answer did not pass validation') || content.startsWith('No more tool calls') ||
+    content === BUDGET_NUDGE;
 }
 
 export function currentQuestion(messages: readonly AgentMessage[]): { text: string; index: number } {
@@ -241,6 +243,17 @@ const demoStep: ScriptStep = (messages) => {
 
   const support = supportStep(messages, question, results);
   if (support !== null) return support;
+
+  if (/漏斗|\bfunnel\b/i.test(question.text) && !ORGANIC.test(question.text)) {
+    if (!called.has('get_funnel')) return { type: 'tool_calls', calls: [call('get_funnel')] };
+    if (results.some(({ body }) => body['status'] === 'unsupported')) {
+      const summary = CJK.test(question.text)
+        ? '漏斗阶段按会话记录，无法拆到单个商品。可以改查该商品的访问会话、购买会话和转化率。'
+        : 'Funnel stages are recorded per session. Check product views, purchases and conversion for this SKU instead.';
+      return { type: 'final', content: JSON.stringify({ summary, facts: [], findings: [], gaps: [] }) };
+    }
+    return finalAnswer(question.text, results, CJK.test(question.text) ? '当前漏斗' : 'the current funnel');
+  }
 
   if (PRODUCT_LOOKUP.test(question.text)) {
     if (!called.has('get_product_performance')) {
