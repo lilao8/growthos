@@ -6,9 +6,8 @@ import type { ProductMetrics } from '@/domain/product-metrics';
 import type { Channel, Product } from '@/domain/types';
 import { windowForRange } from '@/services/analytics-service';
 import { loadProductList, type ProductRow } from '@/services/product-service';
-import type { DemoStateRepository, StateLoadResult } from '@/repositories/types';
 import { channelSchema, rangeSchema, TRAFFIC_SOURCE } from './shared';
-import type { AgentTool, Gap, ProvidedState, ToolOutcome } from './types';
+import type { AgentTool, Gap, ToolOutcome } from './types';
 
 /**
  * Product performance by SKU.
@@ -59,20 +58,6 @@ export interface ProductPerformanceData {
 
 const TOOL = 'products';
 
-/** Wraps a provided value as a read-only repository the product service accepts. */
-function readOnlyState(state: ProvidedState): DemoStateRepository {
-  const result: StateLoadResult = { status: 'loaded', state: state.value, error: null };
-  return {
-    load: async () => result,
-    save: async () => {
-      throw new Error('Agent tools are read-only.');
-    },
-    reset: async () => {
-      throw new Error('Agent tools are read-only.');
-    },
-  };
-}
-
 function matches(product: Product, needle: string): boolean {
   const text = needle.toLowerCase();
   return (
@@ -105,8 +90,9 @@ export const productPerformanceTool: AgentTool<ProductPerformanceInput, ProductP
 
     const window = windowForRange(input.range);
     // loadProductList already turns repository failures into an error state.
+    const catalogueState = context.state.value;
     const result = await loadProductList({
-      state: readOnlyState(context.state),
+      state: { load: async () => ({ state: catalogueState }) },
       traffic: context.traffic,
       window,
       channel: input.channel,

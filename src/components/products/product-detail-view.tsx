@@ -110,7 +110,7 @@ export function ProductDetailView({
       metaTitle: string;
       metaDescription: string;
     }): Promise<SaveSeoResult> => {
-      const result = await saveProductSeo(deps, productId, input);
+      const result = await saveProductSeo(deps, productId, input, state?.status === 'ready' ? state.row.product : undefined);
       if (result.status === 'saved') {
         // Re-read so the page reflects what is actually persisted, not what the
         // form believes it sent.
@@ -118,7 +118,7 @@ export function ProductDetailView({
       }
       return result;
     },
-    [deps, productId],
+    [deps, productId, state],
   );
 
   if (state === null) {

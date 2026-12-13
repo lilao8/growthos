@@ -27,7 +27,7 @@ import {
  * not localStorage. Adapters stay deliberately thin; no ORM, no query abstraction.
  */
 
-/** Bumped whenever the persisted shape changes; older payloads are discarded. */
+/** Bumped whenever the persisted shape changes; older payloads are preserved until explicit reset. */
 export const SCHEMA_VERSION = 7;
 
 /**
@@ -44,7 +44,7 @@ export interface DemoState {
   pageSnapshots: PageSnapshot[];
   auditResults: StoredAuditResult[];
   contentIdeas: ContentIdea[];
-  /** Only the Done/Open decision survives; the task itself is re-derived. */
+  /** Only the Done/Ignored decision survives; the task itself is re-derived. */
   recommendationStatuses: RecommendationStatusRecord[];
   amazonListings: AmazonListing[];
   /**
@@ -77,16 +77,27 @@ export type StateLoadStatus = 'loaded' | 'empty' | 'corrupted' | 'unavailable';
 
 export interface StateLoadResult {
   status: StateLoadStatus;
+  /** Exact stored bytes for detecting changes since a reset preview. Local only. */
+  revision?: string | null;
   state: DemoState;
   /** Present when status is 'corrupted', for the UI to explain the reset offer. */
   error: string | null;
 }
 
+// A synchronous change runs against the newest state inside the write lock.
+// Omitting changes returns a validation result without writing anything.
+export type StateUpdate<T> = (current: DemoState) => {
+  result: T;
+  changes?: Partial<Omit<DemoState, 'schemaVersion'>>;
+};
+
 export interface DemoStateRepository {
   load(): Promise<StateLoadResult>;
+  update<T>(change: StateUpdate<T>): Promise<T>;
+  /** Full replacement for fixture setup. Application edits use update. */
   save(state: DemoState): Promise<void>;
   /** Clears persisted demo data. Only ever called from an explicit user action. */
-  reset(): Promise<StateLoadResult>;
+  reset(expectedRevision?: string | null): Promise<StateLoadResult>;
 }
 
 /** Read/update surface later dispatches build product screens on. */

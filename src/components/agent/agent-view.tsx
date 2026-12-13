@@ -9,8 +9,7 @@ import { ErrorBlock, LoadingBlock } from '@/components/ui/status-block';
 import type { RenderedFinding } from '@/domain/agent/answer-render';
 import { DEFAULT_SCOPE, scopeWindow, type ConversationScope } from '@/domain/agent/scope';
 import { formatDateRange, formatInteger } from '@/domain/format';
-import type { DemoState } from '@/repositories/types';
-import { askAgent } from '@/services/agent/client';
+import { askAgent, readAgentSnapshot } from '@/services/agent/client';
 import type { AgentEvent, AgentTurnResult, ToolCallRecord } from '@/services/agent/orchestrator';
 import { resolveStateRepository, type DemoDataMode } from '@/services/demo-data-source';
 import { AnswerText, plainText } from './answer-text';
@@ -62,7 +61,7 @@ type Status =
 export function AgentView({ mode }: { mode: DemoDataMode | null }) {
   const repository = useMemo(() => resolveStateRepository(mode), [mode]);
   const [localState, setLocalState] = useState<
-    { kind: 'loading' } | { kind: 'ready'; state: DemoState } | { kind: 'error'; message: string }
+    { kind: 'loading' } | { kind: 'ready' } | { kind: 'error'; message: string }
   >({ kind: 'loading' });
   const [attempt, setAttempt] = useState(0);
   const [scope, setScope] = useState<ConversationScope>(DEFAULT_SCOPE);
@@ -75,19 +74,9 @@ export function AgentView({ mode }: { mode: DemoDataMode | null }) {
 
   useEffect(() => {
     let cancelled = false;
-    void repository
-      .load()
-      .then((result) => {
-        if (cancelled) return;
-        setLocalState(
-          result.status === 'corrupted'
-            ? { kind: 'error', message: result.error ?? 'Your saved demo data could not be read.' }
-            : { kind: 'ready', state: result.state },
-        );
-      })
-      .catch((cause: unknown) => {
-        if (!cancelled) setLocalState({ kind: 'error', message: cause instanceof Error ? cause.message : 'Could not read your demo data.' });
-      });
+    void readAgentSnapshot(repository).then((result) => {
+      if (!cancelled) setLocalState(result.kind === 'error' ? result : { kind: 'ready' });
+    });
     return () => {
       cancelled = true;
     };
@@ -100,6 +89,14 @@ export function AgentView({ mode }: { mode: DemoDataMode | null }) {
       inFlight.current?.abort();
       const controller = new AbortController();
       inFlight.current = controller;
+      // Another tab can edit or reset the catalogue between turns.
+      const latest = await readAgentSnapshot(repository);
+      if (controller.signal.aborted) return;
+      if (latest.kind === 'error') {
+        inFlight.current = null;
+        setStatus({ kind: 'error', question, message: latest.message });
+        return;
+      }
       const outcome = await askAgent(
         {
           question,
@@ -108,7 +105,7 @@ export function AgentView({ mode }: { mode: DemoDataMode | null }) {
             answerSummary: turn.result.answer === null ? (turn.result.message ?? '') : plainText(turn.result.answer.summary),
           })),
           scope,
-          state: localState.state,
+          state: latest.state,
         },
         (event) => {
           setStatus((current) =>
@@ -135,7 +132,7 @@ export function AgentView({ mode }: { mode: DemoDataMode | null }) {
         setStatus({ kind: 'error', question, message: outcome.message });
       }
     },
-    [localState, scope, turns],
+    [localState, repository, scope, turns],
   );
 
   const newConversation = (): void => {

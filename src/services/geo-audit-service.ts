@@ -1,3 +1,4 @@
+import { changeState } from './state-change';
 import { readAudit, upsertAudit } from '@/domain/audit-lookup';
 import {
   addTallies,
@@ -231,41 +232,27 @@ async function persistAudits(
   const now = deps.now ?? (() => new Date().toISOString());
   const brand = deps.brand ?? DEMO_BRAND;
 
-  let state: DemoState;
-  try {
-    state = (await deps.state.load()).state;
-  } catch (cause) {
-    return {
-      status: 'error',
-      message: messageFrom(cause, 'Could not read the saved catalogue.'),
-    };
-  }
-
-  const targets = state.pageSnapshots.filter(
-    (snapshot) => pageIds === null || pageIds.includes(snapshot.id),
-  );
-  if (targets.length === 0) {
-    return { status: 'error', message: 'There is no such page to audit.' };
-  }
-
-  let auditResults = state.auditResults;
-  for (const snapshot of targets) {
-    auditResults = upsertAudit(
-      auditResults,
-      runGeoAudit({ snapshot, brand, now: now() }),
+  return changeState<RunGeoAuditResult>(deps.state, 'Could not save the audit results.', (state) => {
+    const targets = state.pageSnapshots.filter(
+      (snapshot) => pageIds === null || pageIds.includes(snapshot.id),
     );
-  }
+    if (targets.length === 0) {
+      return { result: { status: 'error', message: 'There is no such page to audit.' } };
+    }
 
-  try {
-    await deps.state.save({ ...state, auditResults });
-  } catch (cause) {
+    let auditResults = state.auditResults;
+    for (const snapshot of targets) {
+      auditResults = upsertAudit(
+        auditResults,
+        runGeoAudit({ snapshot, brand, now: now() }),
+      );
+    }
+
     return {
-      status: 'error',
-      message: messageFrom(cause, 'Could not save the audit results.'),
+      changes: { auditResults },
+      result: { status: 'done', audited: targets.length },
     };
-  }
-
-  return { status: 'done', audited: targets.length };
+  });
 }
 
 export function runGeoAuditForPage(

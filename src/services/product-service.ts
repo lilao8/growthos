@@ -1,3 +1,4 @@
+import { assertUnchanged, changeState } from './state-change';
 import { DEMO_WINDOW, type DateWindow } from '@/domain/demo-window';
 import {
   computeProductMetrics,
@@ -89,8 +90,13 @@ export type SaveSeoResult =
   | { status: 'invalid'; errors: FieldErrors }
   | { status: 'error'; message: string };
 
+type Catalogue = Pick<DemoState, 'products' | 'pageSnapshots' | 'auditResults'>;
+type ProductReadDeps = Omit<ProductServiceDeps, 'state'> & {
+  state: { load(): Promise<{ state: Catalogue }> };
+};
+
 interface LoadedData {
-  state: DemoState;
+  state: Catalogue;
   metrics: Map<string, ProductMetrics>;
 }
 
@@ -98,7 +104,7 @@ function messageFrom(cause: unknown, fallback: string): string {
   return cause instanceof Error ? cause.message : fallback;
 }
 
-async function loadData(deps: ProductServiceDeps): Promise<LoadedData> {
+async function loadData(deps: ProductReadDeps): Promise<LoadedData> {
   const window = deps.window ?? DEMO_WINDOW;
   const channel = deps.channel ?? null;
   const [stateResult, traffic] = await Promise.all([
@@ -150,7 +156,7 @@ function toRow(product: Product, data: LoadedData): ProductRow {
 }
 
 export async function loadProductList(
-  deps: ProductServiceDeps,
+  deps: ProductReadDeps,
   query: ProductQuery = EMPTY_QUERY,
 ): Promise<ProductListState> {
   let data: LoadedData;
@@ -217,50 +223,37 @@ export async function saveProductSeo(
   deps: ProductServiceDeps,
   productId: string,
   input: unknown,
+  original?: Product,
 ): Promise<SaveSeoResult> {
   const validation = validateSeoEdit(input);
   if (!validation.ok) {
     return { status: 'invalid', errors: validation.errors };
   }
 
-  let current: DemoState;
-  try {
-    current = (await deps.state.load()).state;
-  } catch (cause) {
-    return {
-      status: 'error',
-      message: messageFrom(cause, 'Could not read the saved catalogue.'),
+  return changeState<SaveSeoResult>(deps.state, 'Could not save your changes.', (current) => {
+    const existing = current.products.find((product) => product.id === productId);
+    if (existing === undefined) {
+      return { result: { status: 'error', message: 'That product no longer exists.' } };
+    }
+
+    assertUnchanged(original, existing);
+    const updated = applySeoEdit(existing, validation.value);
+    const changes = {
+      products: current.products.map((product) =>
+        product.id === productId ? updated : product,
+      ),
+      // Keeping the snapshot in step is what makes a later audit grade the
+      // metadata the store actually uses.
+      pageSnapshots: current.pageSnapshots.map((snapshot) =>
+        snapshot.productId === productId
+          ? syncSnapshotWithSeoEdit(snapshot, validation.value)
+          : snapshot,
+      ),
     };
-  }
 
-  const existing = current.products.find((product) => product.id === productId);
-  if (existing === undefined) {
-    return { status: 'error', message: 'That product no longer exists.' };
-  }
-
-  const updated = applySeoEdit(existing, validation.value);
-  const next: DemoState = {
-    ...current,
-    products: current.products.map((product) =>
-      product.id === productId ? updated : product,
-    ),
-    // Keeping the snapshot in step is what makes a later audit grade the
-    // metadata the store actually uses.
-    pageSnapshots: current.pageSnapshots.map((snapshot) =>
-      snapshot.productId === productId
-        ? syncSnapshotWithSeoEdit(snapshot, validation.value)
-        : snapshot,
-    ),
-  };
-
-  try {
-    await deps.state.save(next);
-  } catch (cause) {
     return {
-      status: 'error',
-      message: messageFrom(cause, 'Could not save your changes.'),
+      changes,
+      result: { status: 'saved', product: updated },
     };
-  }
-
-  return { status: 'saved', product: updated };
+  });
 }

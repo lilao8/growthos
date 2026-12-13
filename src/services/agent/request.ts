@@ -1,8 +1,7 @@
 import { z } from 'zod';
 import { DEMO_RANGE_DAYS } from '@/domain/demo-window';
 import { CHANNELS } from '@/domain/types';
-import { parseLocalState } from '@/services/agent-tools/local-state';
-import type { DemoState } from '@/repositories/types';
+import { parseLocalState, type AgentStateSnapshot } from '@/services/agent-tools/local-state';
 import type { AgentTurnInput } from './orchestrator';
 
 /**
@@ -10,7 +9,7 @@ import type { AgentTurnInput } from './orchestrator';
  *
  * Everything in it is untrusted: the question and history are bounded text,
  * the scope must be a valid scope, and the browser state must match the
- * persisted schema exactly. A request that fails here never reaches a model.
+ * catalogue snapshot schema or the legacy v7 schema. A request that fails here never reaches a model.
  */
 
 export const MAX_QUESTION_LENGTH = 500;
@@ -37,7 +36,7 @@ const requestSchema = z.strictObject({
 });
 
 export type AgentRequestResult =
-  | { ok: true; input: AgentTurnInput; state: DemoState }
+  | { ok: true; input: AgentTurnInput; state: AgentStateSnapshot }
   | { ok: false; error: string };
 
 /** `byteLength` of the state as sent, measured by the caller from the raw body. */

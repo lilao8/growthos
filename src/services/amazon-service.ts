@@ -1,3 +1,4 @@
+import { assertUnchanged, changeState } from './state-change';
 import {
   addTallies,
   averageScore,
@@ -235,45 +236,31 @@ async function persistAudits(
 ): Promise<RunListingAuditResult> {
   const now = deps.now ?? (() => new Date().toISOString());
 
-  let state: DemoState;
-  try {
-    state = (await deps.state.load()).state;
-  } catch (cause) {
-    return {
-      status: 'error',
-      message: messageFrom(cause, 'Could not read the saved listings.'),
-    };
-  }
-
-  const targets = state.amazonListings.filter(
-    (listing) => listingIds === null || listingIds.includes(listing.id),
-  );
-  if (targets.length === 0) {
-    return { status: 'error', message: 'There is no such listing to audit.' };
-  }
-
-  let listingAudits = state.listingAudits;
-  for (const listing of targets) {
-    listingAudits = upsertListingAudit(
-      listingAudits,
-      runListingAudit({
-        listing,
-        product: productFor(state, listing),
-        now: now(),
-      }),
+  return changeState<RunListingAuditResult>(deps.state, 'Could not save the audit results.', (state) => {
+    const targets = state.amazonListings.filter(
+      (listing) => listingIds === null || listingIds.includes(listing.id),
     );
-  }
+    if (targets.length === 0) {
+      return { result: { status: 'error', message: 'There is no such listing to audit.' } };
+    }
 
-  try {
-    await deps.state.save({ ...state, listingAudits });
-  } catch (cause) {
+    let listingAudits = state.listingAudits;
+    for (const listing of targets) {
+      listingAudits = upsertListingAudit(
+        listingAudits,
+        runListingAudit({
+          listing,
+          product: productFor(state, listing),
+          now: now(),
+        }),
+      );
+    }
+
     return {
-      status: 'error',
-      message: messageFrom(cause, 'Could not save the audit results.'),
+      changes: { listingAudits },
+      result: { status: 'done', audited: targets.length },
     };
-  }
-
-  return { status: 'done', audited: targets.length };
+  });
 }
 
 /** Re-running replaces the previous result for that listing rather than adding one. */
@@ -302,48 +289,34 @@ export async function saveListingEdit(
   deps: AmazonDeps,
   listingId: string,
   input: unknown,
+  original?: AmazonListing,
 ): Promise<SaveListingResult> {
   const validation = validateListingEdit(input);
   if (!validation.ok) return { status: 'invalid', errors: validation.errors };
 
-  let state: DemoState;
-  try {
-    state = (await deps.state.load()).state;
-  } catch (cause) {
-    return {
-      status: 'error',
-      message: messageFrom(cause, 'Could not read the saved listings.'),
+  return changeState<SaveListingResult>(deps.state, 'Could not save the listing.', (state) => {
+    const existing = state.amazonListings.find(
+      (candidate) => candidate.id === listingId,
+    );
+    if (existing === undefined) {
+      return { result: { status: 'error', message: 'There is no such listing.' } };
+    }
+
+    assertUnchanged(original, existing);
+    const updated: AmazonListing = {
+      ...existing,
+      title: validation.value.title,
+      bullets: validation.value.bullets,
+      backendSearchTerms: validation.value.backendSearchTerms,
     };
-  }
 
-  const existing = state.amazonListings.find(
-    (candidate) => candidate.id === listingId,
-  );
-  if (existing === undefined) {
-    return { status: 'error', message: 'There is no such listing.' };
-  }
+    const amazonListings = state.amazonListings.map((candidate) =>
+      candidate.id === listingId ? updated : candidate,
+    );
 
-  const updated: AmazonListing = {
-    ...existing,
-    title: validation.value.title,
-    bullets: validation.value.bullets,
-    backendSearchTerms: validation.value.backendSearchTerms,
-  };
-
-  const amazonListings = state.amazonListings.map((candidate) =>
-    candidate.id === listingId ? updated : candidate,
-  );
-
-  try {
-    await deps.state.save({ ...state, amazonListings });
-  } catch (cause) {
     return {
-      status: 'error',
-      // The reassurance that nothing was lost belongs to the UI, which is what
-      // actually still holds the user's input — same split as the product form.
-      message: messageFrom(cause, 'Could not save the listing.'),
+      changes: { amazonListings },
+      result: { status: 'saved', listing: updated },
     };
-  }
-
-  return { status: 'saved', listing: updated };
+  });
 }

@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import type { AmazonListing } from '@/domain/types';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Route } from 'next';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
@@ -75,6 +76,7 @@ export function ListingDetailView({
 
   // Form state is kept separately from the loaded listing so a failed save
   // never discards what the user typed.
+  const [original, setOriginal] = useState<AmazonListing>();
   const [title, setTitle] = useState<string | null>(null);
   const [bulletText, setBulletText] = useState<string | null>(null);
   const [terms, setTerms] = useState<string | null>(null);
@@ -89,6 +91,7 @@ export function ListingDetailView({
       if (cancelled) return;
       setState(next);
       if (next.status === 'ready') {
+        setOriginal((current) => current ?? next.row.listing);
         setTitle((current) => current ?? next.row.listing.title);
         setBulletText(
           (current) => current ?? next.row.listing.bullets.join('\n'),
@@ -124,7 +127,7 @@ export function ListingDetailView({
       title: title ?? '',
       bullets: bulletText ?? '',
       backendSearchTerms: terms ?? '',
-    });
+    }, original);
     setSaving(false);
 
     if (result.status === 'invalid') {
@@ -138,9 +141,10 @@ export function ListingDetailView({
       );
       return;
     }
+    setOriginal(result.listing);
     setSaveSuccess('Saved. Any stored audit for this listing is now stale.');
     setAttempt((value) => value + 1);
-  }, [deps, listingId, title, bulletText, terms]);
+  }, [deps, listingId, title, bulletText, terms, original]);
 
   if (state === null) {
     return <LoadingBlock label="Loading this listing." />;

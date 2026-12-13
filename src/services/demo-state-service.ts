@@ -26,13 +26,15 @@ function createDefaultStateRepository(): DemoStateRepository {
 
 /** What a reset is about to discard, so the confirmation can be specific. */
 export interface DemoResetPreview {
+  revision: string | null | undefined;
+  editedListings: number;
   editedProducts: number;
   contentIdeas: number;
   auditResults: number;
   completedRecommendations: number;
   /** True when storage holds nothing the user has changed. */
   alreadyClean: boolean;
-  /** Stored data could not be read. A reset is the remedy, not a loss. */
+  /** Stored data could not be read. Only an explicit reset may discard it. */
   corrupted: boolean;
 }
 
@@ -67,9 +69,7 @@ export async function previewDemoReset(
     };
   }
 
-  // Nothing has been written yet, so there is nothing of the user's to lose.
-  // Corrupted storage reports the seed too, but a reset there is a repair
-  // rather than a no-op, so it is not "already clean".
+  // The seed shown after a failed read says nothing about the original edits.
   if (
     stored.status === 'empty' ||
     stored.status === 'unavailable' ||
@@ -78,6 +78,8 @@ export async function previewDemoReset(
     return {
       status: 'ready',
       preview: {
+        revision: stored.revision,
+        editedListings: 0,
         editedProducts: 0,
         contentIdeas: 0,
         auditResults: 0,
@@ -103,15 +105,23 @@ export async function previewDemoReset(
     return JSON.stringify(original) !== JSON.stringify(idea);
   }).length;
 
+  const editedListings = stored.state.amazonListings.filter((listing) => {
+    const original = seed.amazonListings.find((item) => item.id === listing.id);
+    return JSON.stringify(original) !== JSON.stringify(listing);
+  }).length;
+  const auditResults = stored.state.auditResults.length + stored.state.listingAudits.length;
   const preview: DemoResetPreview = {
+    revision: stored.revision,
+    editedListings,
     editedProducts,
     contentIdeas,
-    auditResults: stored.state.auditResults.length,
+    auditResults,
     completedRecommendations: stored.state.recommendationStatuses.length,
     alreadyClean:
       editedProducts === 0 &&
       contentIdeas === 0 &&
-      stored.state.auditResults.length === 0 &&
+      editedListings === 0 &&
+      auditResults === 0 &&
       stored.state.recommendationStatuses.length === 0,
     corrupted: false,
   };
@@ -127,9 +137,11 @@ export async function previewDemoReset(
  */
 export async function resetDemoData(
   repository: DemoStateRepository,
+  preview?: DemoResetPreview,
 ): Promise<DemoResetResult> {
   try {
-    await repository.reset();
+    if (preview && preview.revision === undefined) throw new Error('Browser storage is unavailable.');
+    await repository.reset(preview?.revision);
   } catch (cause) {
     return {
       status: 'error',

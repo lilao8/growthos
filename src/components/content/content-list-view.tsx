@@ -164,9 +164,9 @@ export function ContentListView({ mode }: { mode: DemoDataMode | null }) {
   );
 
   const handleStatusChange = useCallback(
-    async (ideaId: string, next: string) => {
+    async (ideaId: string, next: string, originalStatus: ContentStatus) => {
       setStatusMessage('');
-      const result = await setContentStatus(deps, ideaId, next);
+      const result = await setContentStatus(deps, ideaId, next, originalStatus);
       if (result.status === 'saved') {
         setStatusMessage(`Moved to ${next}.`);
         reload();
@@ -398,7 +398,7 @@ export function ContentListView({ mode }: { mode: DemoDataMode | null }) {
                           id={`status-${row.idea.id}`}
                           value={row.idea.status}
                           onChange={(event) =>
-                            void handleStatusChange(row.idea.id, event.target.value)
+                            void handleStatusChange(row.idea.id, event.target.value, row.idea.status)
                           }
                           data-testid={`status-select-${row.idea.id}`}
                           className="rounded-md border border-[var(--color-line-strong)] bg-[var(--color-surface)] px-2 py-1 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)]"

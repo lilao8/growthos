@@ -1,5 +1,5 @@
-import type { DemoState, DemoStateRepository, StateLoadResult } from './types';
-import { cloneState, decodeState, encodeState } from './serialization';
+import type { DemoState, DemoStateRepository } from './types';
+import { createStoredState } from './stored-state';
 
 /**
  * Browser storage adapter.
@@ -33,9 +33,8 @@ export interface StorageLike {
 }
 
 function getBrowserStorage(): StorageLike | null {
-  if (typeof globalThis.localStorage === 'undefined') return null;
   try {
-    return globalThis.localStorage;
+    return globalThis.localStorage ?? null;
   } catch {
     // Storage can throw when blocked by browser privacy settings.
     return null;
@@ -54,46 +53,21 @@ export function createBrowserStateRepository(
 ): DemoStateRepository {
   const namespace = options.namespace ?? resolveNamespace();
   const key = stateKey(namespace);
-  const resolveStorage = (): StorageLike | null =>
-    options.storage !== undefined ? options.storage : getBrowserStorage();
+  function storage(): StorageLike {
+    const value = options.storage === undefined ? getBrowserStorage() : options.storage;
+    if (value === null) throw new Error('Browser storage is unavailable.');
+    return value;
+  }
 
-  return {
-    async load(): Promise<StateLoadResult> {
-      const storage = resolveStorage();
-      if (storage === null) {
-        return { status: 'unavailable', state: cloneState(seed), error: null };
-      }
-
-      let raw: string | null;
-      try {
-        raw = storage.getItem(key);
-      } catch {
-        return { status: 'unavailable', state: cloneState(seed), error: null };
-      }
-
-      if (raw === null) {
-        return { status: 'empty', state: cloneState(seed), error: null };
-      }
-      return decodeState(raw, cloneState(seed));
+  return createStoredState(seed, {
+    read: () => storage().getItem(key),
+    write: (value) => storage().setItem(key, value),
+    clear: () => storage().removeItem(key),
+    async exclusive<T>(work: () => T): Promise<T> {
+      // One lock per namespace across tabs. Without Web Locks, the entire
+      // read/modify/write still runs synchronously in this JavaScript realm.
+      const locks = globalThis.navigator?.locks;
+      return locks ? locks.request(key, work) : work();
     },
-
-    async save(state: DemoState): Promise<void> {
-      const storage = resolveStorage();
-      if (storage === null) {
-        throw new Error(
-          'Browser storage is unavailable, so the change was not saved.',
-        );
-      }
-      // Encode first: an invalid state must throw before anything is written.
-      storage.setItem(key, encodeState(state));
-    },
-
-    async reset(): Promise<StateLoadResult> {
-      const storage = resolveStorage();
-      if (storage !== null) {
-        storage.removeItem(key);
-      }
-      return { status: 'empty', state: cloneState(seed), error: null };
-    },
-  };
+  });
 }

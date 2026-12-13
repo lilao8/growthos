@@ -1,5 +1,6 @@
+import { cloneState, encodeState } from './serialization';
 import type { DemoState, DemoStateRepository, StateLoadResult } from './types';
-import { cloneState, decodeState, encodeState } from './serialization';
+import { createStoredState } from './stored-state';
 
 /**
  * In-memory adapter. Used by tests and by server rendering, where browser
@@ -12,23 +13,12 @@ export function createMemoryStateRepository(
 ): DemoStateRepository {
   let stored: string | null = initial ? encodeState(initial) : null;
 
-  return {
-    async load(): Promise<StateLoadResult> {
-      if (stored === null) {
-        return { status: 'empty', state: cloneState(seed), error: null };
-      }
-      return decodeState(stored, cloneState(seed));
-    },
-
-    async save(state: DemoState): Promise<void> {
-      stored = encodeState(state);
-    },
-
-    async reset(): Promise<StateLoadResult> {
-      stored = null;
-      return { status: 'empty', state: cloneState(seed), error: null };
-    },
-  };
+  return createStoredState(seed, {
+    read: () => stored,
+    write: (value) => { stored = value; },
+    clear: () => { stored = null; },
+    exclusive: async (work) => work(),
+  });
 }
 
 /**
@@ -43,11 +33,14 @@ export function createFailingStateRepository(
     async load(): Promise<StateLoadResult> {
       return { status: 'unavailable', state: cloneState(seed), error: null };
     },
+    async update(): Promise<never> {
+      throw new Error(message);
+    },
     async save(): Promise<void> {
       throw new Error(message);
     },
-    async reset(): Promise<StateLoadResult> {
-      return { status: 'unavailable', state: cloneState(seed), error: null };
+    async reset(): Promise<never> {
+      throw new Error(message);
     },
   };
 }

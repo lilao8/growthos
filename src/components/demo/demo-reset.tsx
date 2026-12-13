@@ -34,9 +34,10 @@ type Phase =
 function Lines({ preview }: { preview: DemoResetPreview }) {
   const rows: Array<[string, number]> = [
     ['Products with edited SEO metadata', preview.editedProducts],
+    ['Edited Amazon listings', preview.editedListings],
     ['Content ideas you added or changed', preview.contentIdeas],
     ['Stored audit results', preview.auditResults],
-    ['Recommendations marked done', preview.completedRecommendations],
+    ['Recommendations marked done or ignored', preview.completedRecommendations],
   ];
 
   return (
@@ -73,12 +74,13 @@ export function DemoReset({ mode }: { mode: DemoDataMode | null }) {
   }, [repository]);
 
   const confirm = useCallback(async () => {
+    if (phase.kind !== 'confirming') return;
     setPhase((current) =>
       current.kind === 'confirming'
         ? { kind: 'working', preview: current.preview }
         : current,
     );
-    const result = await resetDemoData(repository);
+    const result = await resetDemoData(repository, phase.preview);
     setPhase((current) =>
       result.status === 'reset'
         ? { kind: 'done' }
@@ -88,17 +90,17 @@ export function DemoReset({ mode }: { mode: DemoDataMode | null }) {
             preview: current.kind === 'working' ? current.preview : null,
           },
     );
-  }, [repository]);
+  }, [phase, repository]);
 
   return (
     <Card>
       <CardHeader
         title="Demo data"
-        description="Everything you change in this workbench is stored in this browser only. Nothing is sent anywhere."
+        description="Edits are saved in this browser. Live Agent questions include the product catalogue, page snapshots and storefront audits."
       />
       <CardBody className="flex flex-col gap-4">
         <p className="max-w-2xl text-sm text-[var(--color-ink-muted)]">
-          Product SEO edits, content ideas, audit results and completed
+          Product SEO edits, Amazon listings, content ideas, audit results and saved
           recommendations are kept under a namespaced key in this browser&apos;s
           local storage. Traffic, orders and spend are not stored — they are
           generated from a fixed seed and are identical on every load. Resetting
@@ -152,7 +154,7 @@ export function DemoReset({ mode }: { mode: DemoDataMode | null }) {
               <p className="text-sm" data-testid="reset-corrupted">
                 <strong>Stored data could not be read.</strong> The workbench is
                 currently showing seed data. Resetting clears the unreadable
-                entry — there is nothing of yours to lose.
+                entry permanently, including any edits it contains.
               </p>
             )}
 

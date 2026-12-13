@@ -372,7 +372,7 @@ export function RecommendationsView({ mode }: { mode: DemoDataMode | null }) {
       setBusyId(item.id);
       setMessage('');
       const next = item.status === 'Done' ? 'Open' : 'Done';
-      const result = await setRecommendationStatus(deps, item.id, next);
+      const result = await setRecommendationStatus(deps, item.id, next, { originalStatus: item.status });
       setBusyId(null);
       if (result.status === 'error') {
         setMessage(`${result.message} Nothing was changed.`);
@@ -393,6 +393,7 @@ export function RecommendationsView({ mode }: { mode: DemoDataMode | null }) {
       setBusyId(item.id);
       setMessage('');
       const result = await setRecommendationStatus(deps, item.id, 'Ignored', {
+        originalStatus: item.status,
         reason,
         note,
       });
@@ -413,7 +414,7 @@ export function RecommendationsView({ mode }: { mode: DemoDataMode | null }) {
     async (item: Recommendation) => {
       setBusyId(item.id);
       setMessage('');
-      const result = await setRecommendationStatus(deps, item.id, 'Open');
+      const result = await setRecommendationStatus(deps, item.id, 'Open', { originalStatus: item.status });
       setBusyId(null);
       if (result.status === 'error') {
         setMessage(`${result.message} Nothing was changed.`);

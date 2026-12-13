@@ -1,3 +1,4 @@
+import { assertUnchanged, changeState } from './state-change';
 import { readAudit } from '@/domain/audit-lookup';
 import { analyticsTotals, channelRows } from '@/domain/analytics/channel-metrics';
 import { scoreForIdea } from '@/domain/content/opportunity';
@@ -301,6 +302,7 @@ export async function loadRecommendations(
  * drift away from what the engines currently report.
  */
 export interface StatusChange {
+  originalStatus?: RecommendationStatus;
   /** Required when setting Ignored; rejected otherwise. */
   reason?: IgnoreReason;
   note?: string;
@@ -349,52 +351,40 @@ export async function setRecommendationStatus(
 
   const now = deps.now ?? (() => new Date().toISOString());
 
-  let state: DemoState;
-  try {
-    state = (await deps.state.load()).state;
-  } catch (cause) {
+  const evidenceAtDecision =
+    status === 'Ignored' ? await evidenceFor(deps, id) : null;
+  return changeState<SetStatusResult>(deps.state, 'Could not save your decision.', (state) => {
+    const existing = state.recommendationStatuses.find((record) => record.id === id);
+    assertUnchanged(change.originalStatus, existing?.status ?? 'Open');
+    const others = state.recommendationStatuses.filter(
+      (record) => record.id !== id,
+    );
+
+    let recommendationStatuses: RecommendationStatusRecord[];
+    if (status === 'Open') {
+      // Reopening removes the record rather than storing "Open": the absence of
+      // a decision is exactly what Open means.
+      recommendationStatuses = others;
+    } else {
+      // The evidence is captured so the decision can be flagged for review when
+      // the finding changes underneath it. Only this one string is stored; the
+      // task itself is still regenerated every load.
+      recommendationStatuses = [
+        ...others,
+        {
+          id,
+          status,
+          updatedAt: now(),
+          reason: status === 'Ignored' ? (change.reason ?? null) : null,
+          note: change.note?.trim() ?? '',
+          evidenceAtDecision,
+        },
+      ];
+    }
+
     return {
-      status: 'error',
-      message: messageFrom(cause, 'Could not read the saved decisions.'),
+      changes: { recommendationStatuses },
+      result: { status: 'saved', id, next: status },
     };
-  }
-
-  const others = state.recommendationStatuses.filter(
-    (record) => record.id !== id,
-  );
-
-  let recommendationStatuses: RecommendationStatusRecord[];
-  if (status === 'Open') {
-    // Reopening removes the record rather than storing "Open": the absence of
-    // a decision is exactly what Open means.
-    recommendationStatuses = others;
-  } else {
-    // The evidence is captured so the decision can be flagged for review when
-    // the finding changes underneath it. Only this one string is stored; the
-    // task itself is still regenerated every load.
-    const evidenceAtDecision =
-      status === 'Ignored' ? await evidenceFor(deps, id) : null;
-    recommendationStatuses = [
-      ...others,
-      {
-        id,
-        status,
-        updatedAt: now(),
-        reason: status === 'Ignored' ? (change.reason ?? null) : null,
-        note: change.note?.trim() ?? '',
-        evidenceAtDecision,
-      },
-    ];
-  }
-
-  try {
-    await deps.state.save({ ...state, recommendationStatuses });
-  } catch (cause) {
-    return {
-      status: 'error',
-      message: messageFrom(cause, 'Could not save your decision.'),
-    };
-  }
-
-  return { status: 'saved', id, next: status };
+  });
 }

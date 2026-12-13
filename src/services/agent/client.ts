@@ -1,7 +1,8 @@
+import type { DemoStateRepository } from '@/repositories/types';
 import type { ConversationScope } from '@/domain/agent/scope';
-import type { DemoState } from '@/repositories/types';
+import { agentSnapshot, type AgentStateSnapshot } from '@/services/agent-tools/local-state';
 import type { AgentEvent, AgentTurnResult, PriorTurn } from './orchestrator';
-import { MAX_HISTORY_TURNS } from './request';
+import { MAX_HISTORY_TURNS, MAX_REQUEST_BYTES } from './request';
 
 /**
  * Browser side of /api/agent: posts one question and reads the NDJSON event
@@ -12,7 +13,19 @@ export interface AgentRequestBody {
   question: string;
   history: PriorTurn[];
   scope: ConversationScope;
-  state: DemoState;
+  state: AgentStateSnapshot;
+}
+
+export async function readAgentSnapshot(repository: Pick<DemoStateRepository, 'load'>) {
+  try {
+    const latest = await repository.load();
+    if (latest.status === 'corrupted' || latest.status === 'unavailable') {
+      return { kind: 'error', message: latest.error ?? 'Browser storage is unavailable.' } as const;
+    }
+    return { kind: 'ready', state: agentSnapshot(latest.state) } as const;
+  } catch (cause) {
+    return { kind: 'error', message: cause instanceof Error ? cause.message : 'Could not read your demo data.' } as const;
+  }
 }
 
 export type AgentCallResult =
@@ -22,6 +35,24 @@ export type AgentCallResult =
 
 function isEvent(value: unknown): value is AgentEvent | { type: 'error'; message: string } {
   return value !== null && typeof value === 'object' && typeof (value as { type?: unknown }).type === 'string';
+}
+
+// Keep a contiguous suffix of complete turns. JSON escaping and multilingual
+// text both count toward the route's byte limit. Never truncate the evidence.
+function encodeRequest(body: AgentRequestBody): string {
+  const request = {
+    question: body.question,
+    scope: body.scope,
+    state: agentSnapshot(body.state),
+    history: body.history.slice(-MAX_HISTORY_TURNS),
+  };
+  const encoder = new TextEncoder();
+  let encoded = JSON.stringify(request);
+  while (request.history.length > 0 && encoder.encode(encoded).byteLength > MAX_REQUEST_BYTES) {
+    request.history.shift();
+    encoded = JSON.stringify(request);
+  }
+  return encoded;
 }
 
 export async function askAgent(
@@ -35,9 +66,7 @@ export async function askAgent(
     response = await fetcher(options.endpoint ?? '/api/agent', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      // The server keeps no conversation and accepts a bounded history; only
-      // the most recent turns travel, so a long conversation never stops working.
-      body: JSON.stringify({ ...body, history: body.history.slice(-MAX_HISTORY_TURNS) }),
+      body: encodeRequest(body),
       ...(options.signal === undefined ? {} : { signal: options.signal }),
     });
   } catch (cause) {

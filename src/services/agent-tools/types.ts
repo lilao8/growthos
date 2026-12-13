@@ -12,7 +12,7 @@ import type {
   RecommendationSource,
   Severity,
 } from '@/domain/types';
-import type { DemoState } from '@/repositories/types';
+import type { AgentStateSnapshot } from '@/services/agent-tools/local-state';
 import type { TrafficRepository } from '@/repositories/traffic-repository';
 
 /**
@@ -33,7 +33,7 @@ export type StateSource = 'browser-local' | 'seed';
 
 export interface ProvidedState {
   source: StateSource;
-  value: DemoState;
+  value: AgentStateSnapshot;
 }
 
 export interface ToolContext {

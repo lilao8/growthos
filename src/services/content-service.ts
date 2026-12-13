@@ -1,3 +1,4 @@
+import { assertUnchanged, changeState } from './state-change';
 import {
   EMPTY_CONTENT_QUERY,
   filterContentIdeas,
@@ -197,84 +198,57 @@ export async function createContentIdea(
   const validation = validateContentIdea(input);
   if (!validation.ok) return { status: 'invalid', errors: validation.errors };
 
-  let state: DemoState;
-  try {
-    state = (await deps.state.load()).state;
-  } catch (cause) {
+  return changeState<SaveContentResult>(deps.state, 'Could not save the new content idea.', (state) => {
+    const productError = targetProductError(state, validation.value.targetProductId);
+    if (productError !== null) return { result: { status: 'invalid', errors: productError } };
+
+    const idea = applyContentIdeaForm(
+      contentIdeaId(
+        validation.value.topic,
+        state.contentIdeas.map((existing) => existing.id),
+      ),
+      validation.value,
+    );
+
     return {
-      status: 'error',
-      message: messageFrom(cause, 'Could not read the saved content plan.'),
+      changes: {
+        contentIdeas: [...state.contentIdeas, idea],
+      },
+      result: { status: 'saved', idea },
     };
-  }
-
-  const productError = targetProductError(state, validation.value.targetProductId);
-  if (productError !== null) return { status: 'invalid', errors: productError };
-
-  const idea = applyContentIdeaForm(
-    contentIdeaId(
-      validation.value.topic,
-      state.contentIdeas.map((existing) => existing.id),
-    ),
-    validation.value,
-  );
-
-  try {
-    await deps.state.save({
-      ...state,
-      contentIdeas: [...state.contentIdeas, idea],
-    });
-  } catch (cause) {
-    return {
-      status: 'error',
-      message: messageFrom(cause, 'Could not save the new content idea.'),
-    };
-  }
-
-  return { status: 'saved', idea };
+  });
 }
 
 export async function updateContentIdea(
   deps: ContentServiceDeps,
   ideaId: string,
   input: unknown,
+  original?: ContentIdea,
 ): Promise<SaveContentResult> {
   const validation = validateContentIdea(input);
   if (!validation.ok) return { status: 'invalid', errors: validation.errors };
 
-  let state: DemoState;
-  try {
-    state = (await deps.state.load()).state;
-  } catch (cause) {
+  return changeState<SaveContentResult>(deps.state, 'Could not save your changes.', (state) => {
+    const existing = state.contentIdeas.find((idea) => idea.id === ideaId);
+    if (existing === undefined) {
+      return { result: { status: 'error', message: 'That content idea no longer exists.' } };
+    }
+
+    const productError = targetProductError(state, validation.value.targetProductId);
+    if (productError !== null) return { result: { status: 'invalid', errors: productError } };
+
+    assertUnchanged(original, existing);
+    const updated = applyContentIdeaForm(ideaId, validation.value);
+
     return {
-      status: 'error',
-      message: messageFrom(cause, 'Could not read the saved content plan.'),
+      changes: {
+        contentIdeas: state.contentIdeas.map((idea) =>
+          idea.id === ideaId ? updated : idea,
+        ),
+      },
+      result: { status: 'saved', idea: updated },
     };
-  }
-
-  if (!state.contentIdeas.some((idea) => idea.id === ideaId)) {
-    return { status: 'error', message: 'That content idea no longer exists.' };
-  }
-
-  const productError = targetProductError(state, validation.value.targetProductId);
-  if (productError !== null) return { status: 'invalid', errors: productError };
-
-  const updated = applyContentIdeaForm(ideaId, validation.value);
-
-  try {
-    await deps.state.save({
-      ...state,
-      contentIdeas: state.contentIdeas.map((idea) =>
-        idea.id === ideaId ? updated : idea,
-      ),
-    });
-  } catch (cause) {
-    return {
-      status: 'error',
-      message: messageFrom(cause, 'Could not save your changes.'),
-    };
-  }
-
-  return { status: 'saved', idea: updated };
+  });
 }
 
 /**
@@ -286,41 +260,28 @@ export async function setContentStatus(
   deps: ContentServiceDeps,
   ideaId: string,
   status: string,
+  originalStatus?: ContentStatus,
 ): Promise<SaveContentResult> {
   if (!(CONTENT_STATUSES as readonly string[]).includes(status)) {
     return { status: 'invalid', errors: { status: 'Unknown status.' } };
   }
 
-  let state: DemoState;
-  try {
-    state = (await deps.state.load()).state;
-  } catch (cause) {
+  return changeState<SaveContentResult>(deps.state, 'Could not save the status change.', (state) => {
+    const existing = state.contentIdeas.find((idea) => idea.id === ideaId);
+    if (existing === undefined) {
+      return { result: { status: 'error', message: 'That content idea no longer exists.' } };
+    }
+
+    assertUnchanged(originalStatus, existing.status);
+    const updated: ContentIdea = { ...existing, status: status as ContentStatus };
+
     return {
-      status: 'error',
-      message: messageFrom(cause, 'Could not read the saved content plan.'),
+      changes: {
+        contentIdeas: state.contentIdeas.map((idea) =>
+          idea.id === ideaId ? updated : idea,
+        ),
+      },
+      result: { status: 'saved', idea: updated },
     };
-  }
-
-  const existing = state.contentIdeas.find((idea) => idea.id === ideaId);
-  if (existing === undefined) {
-    return { status: 'error', message: 'That content idea no longer exists.' };
-  }
-
-  const updated: ContentIdea = { ...existing, status: status as ContentStatus };
-
-  try {
-    await deps.state.save({
-      ...state,
-      contentIdeas: state.contentIdeas.map((idea) =>
-        idea.id === ideaId ? updated : idea,
-      ),
-    });
-  } catch (cause) {
-    return {
-      status: 'error',
-      message: messageFrom(cause, 'Could not save the status change.'),
-    };
-  }
-
-  return { status: 'saved', idea: updated };
+  });
 }

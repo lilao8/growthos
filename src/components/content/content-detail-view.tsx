@@ -65,11 +65,11 @@ export function ContentDetailView({
 
   const handleSave = useCallback(
     async (values: ContentFormValues) => {
-      const result = await updateContentIdea(deps, ideaId, values);
+      const result = await updateContentIdea(deps, ideaId, values, state?.status === 'ready' ? state.row.idea : undefined);
       if (result.status === 'saved') setAttempt((value) => value + 1);
       return result;
     },
-    [deps, ideaId],
+    [deps, ideaId, state],
   );
 
   if (state === null) return <LoadingBlock label="Loading this content idea." />;

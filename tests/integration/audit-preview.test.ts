@@ -22,6 +22,10 @@ function counting(inner: DemoStateRepository): DemoStateRepository & { saves: ()
   let saves = 0;
   return {
     load: () => inner.load(),
+    update: (change) => {
+      saves += 1;
+      return inner.update(change);
+    },
     save: async (state: DemoState) => {
       saves += 1;
       await inner.save(state);

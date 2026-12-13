@@ -1,3 +1,4 @@
+import { changeState } from './state-change';
 import { readAudit, upsertAudit } from '@/domain/audit-lookup';
 import { currentAudit } from '@/domain/audit-preview';
 import {
@@ -255,48 +256,34 @@ async function persistAudits(
 ): Promise<RunAuditResult> {
   const now = deps.now ?? (() => new Date().toISOString());
 
-  let state: DemoState;
-  try {
-    state = (await deps.state.load()).state;
-  } catch (cause) {
-    return {
-      status: 'error',
-      message: messageFrom(cause, 'Could not read the saved catalogue.'),
-    };
-  }
-
-  const targets = state.pageSnapshots.filter(
-    (snapshot) => pageIds === null || pageIds.includes(snapshot.id),
-  );
-  if (targets.length === 0) {
-    return { status: 'error', message: 'There is no such page to audit.' };
-  }
-
-  let auditResults = state.auditResults;
-  for (const snapshot of targets) {
-    const product =
-      state.products.find((candidate) => candidate.id === snapshot.productId) ??
-      null;
-    auditResults = upsertAudit(
-      auditResults,
-      runSeoAudit({
-        snapshot,
-        primaryKeyword: keywordFor(product),
-        now: now(),
-      }),
+  return changeState<RunAuditResult>(deps.state, 'Could not save the audit results.', (state) => {
+    const targets = state.pageSnapshots.filter(
+      (snapshot) => pageIds === null || pageIds.includes(snapshot.id),
     );
-  }
+    if (targets.length === 0) {
+      return { result: { status: 'error', message: 'There is no such page to audit.' } };
+    }
 
-  try {
-    await deps.state.save({ ...state, auditResults });
-  } catch (cause) {
+    let auditResults = state.auditResults;
+    for (const snapshot of targets) {
+      const product =
+        state.products.find((candidate) => candidate.id === snapshot.productId) ??
+        null;
+      auditResults = upsertAudit(
+        auditResults,
+        runSeoAudit({
+          snapshot,
+          primaryKeyword: keywordFor(product),
+          now: now(),
+        }),
+      );
+    }
+
     return {
-      status: 'error',
-      message: messageFrom(cause, 'Could not save the audit results.'),
+      changes: { auditResults },
+      result: { status: 'done', audited: targets.length },
     };
-  }
-
-  return { status: 'done', audited: targets.length };
+  });
 }
 
 /** Re-running replaces the previous result for that page rather than adding one. */

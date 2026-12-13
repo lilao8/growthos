@@ -86,7 +86,9 @@ fixtures/     确定性演示数据
 domain/       纯函数：指标、金额、规则引擎、格式化。不依赖任何上层
 ```
 
-**为什么没有数据库。** MVP 不需要。repository 层存在的理由只有两个：SSR 阶段取不到 localStorage，以及测试需要一个非 localStorage 的后端。服务合同已经定义好，换成 Prisma/PostgreSQL 时不需要改 domain 与 UI。
+**本地数据如何保存。** 演示版使用浏览器存储，测试也可以切换到内存适配器。业务写入先读最新有效数据，支持 Web Locks 的浏览器会协调同源标签页。遇到旧草稿冲突时保留输入，数据损坏时禁止覆盖。点击重置并确认后才清除当前项目的数据。
+
+**Agent 请求包含什么。** 实时提问只附带商品、页面快照、站内审计及版本号，另含当前问题、分析范围和最近最多十轮历史。Amazon、内容计划和建议处理记录留在浏览器。公开版只开放录制好的回放。
 
 几条贯穿全项目的约定：
 
@@ -320,5 +322,6 @@ npm run perf
 | 21 | [客服反馈分析](docs/21-agent-support-feedback.md) | [报告](docs/reports/dispatch-21.md) |
 | 22 | [客服反馈真实试跑与回放](docs/22-agent-support-replay.md) | [报告](docs/reports/dispatch-22.md) |
 | 23 | Vercel 公开发布与线上验收 | [报告](docs/reports/dispatch-23.md) |
+| 24 | [存储安全、并发更新与 Agent 请求精简](docs/24-state-safety.md) | [报告](docs/reports/dispatch-24.md) |
 
 > 报告是**过程记录**，写的是当时实测到的数字。数据集在 Dispatch 6、8、11 调整过，所以早期报告里的某些数值与当前不同——这是刻意保留的，回改会把"当时确实测到这个数"变成事后修饰。当前数值以最新报告和应用本身为准。
