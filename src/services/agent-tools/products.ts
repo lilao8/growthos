@@ -1,3 +1,4 @@
+import { productKey, resolveProduct } from '@/domain/product-lookup';
 import { z } from 'zod';
 import { productHref } from '@/domain/agent/links';
 import { makeRef, type MetricRef, type RefScope } from '@/domain/agent/refs';
@@ -59,11 +60,12 @@ export interface ProductPerformanceData {
 const TOOL = 'products';
 
 function matches(product: Product, needle: string): boolean {
-  const text = needle.toLowerCase();
+  const text = productKey(needle);
+  if (!text) return false;
   return (
-    product.title.toLowerCase().includes(text) ||
-    product.sku.toLowerCase().includes(text) ||
-    product.primaryKeyword.toLowerCase().includes(text)
+    productKey(product.title).includes(text) ||
+    productKey(product.sku).includes(text) ||
+    productKey(product.primaryKeyword).includes(text)
   );
 }
 
@@ -106,16 +108,12 @@ export const productPerformanceTool: AgentTool<ProductPerformanceInput, ProductP
     if (input.products.length > 0) {
       selected = [];
       for (const key of input.products) {
-        // An exact id or SKU wins; otherwise a name, SKU or keyword that
-        // contains the key ("Ridgeline" names a product line, not a SKU).
-        const exact = catalogue.find(
-          (candidate) =>
-            candidate.product.id === key ||
-            candidate.product.sku.toLowerCase() === key.toLowerCase(),
+        const unique = resolveProduct(key, catalogueState.products);
+        const rows = catalogue.filter(({ product }) =>
+          unique === null ? matches(product, key) : product.id === unique.id,
         );
-        const rows = exact === undefined ? catalogue.filter((candidate) => matches(candidate.product, key)) : [exact];
         if (rows.length === 0) notFound.push(key);
-        else if (exact === undefined) matchNotes.push(`"${key}" is a partial name match: ${rows.length} product${rows.length === 1 ? '' : 's'} matched by title, SKU or keyword.`);
+        else if (unique === null) matchNotes.push(`"${key}" is a partial name match: ${rows.length} product${rows.length === 1 ? '' : 's'} matched by title, SKU or keyword.`);
         for (const row of rows) if (!selected.includes(row)) selected.push(row);
       }
     } else if (input.query !== null) {

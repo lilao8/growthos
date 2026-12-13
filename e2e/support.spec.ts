@@ -28,3 +28,14 @@ test('Agent support feedback and SKU follow-up link to the matching cases', asyn
   await expect(page.getByRole('row', { name: /SUP-103/ })).toBeVisible();
   await expect(page.getByRole('row', { name: /SUP-104/ })).toHaveCount(0);
 });
+
+test('the Agent links the full support total to the unfiltered ticket list', async ({ page }) => {
+  await gotoReady(page, '/agent');
+  await page.getByTestId('agent-question').fill('过去 30 天共有多少工单？');
+  await page.getByTestId('agent-ask').click();
+  const total = page.getByTestId('agent-answer-fact').filter({ hasText: 'Total support tickets' });
+  const link = total.getByRole('link', { name: '12', exact: true });
+  await expect(link).toHaveAttribute('href', '/support?range=30');
+  await link.click();
+  await expect(page.getByTestId('support-count')).toHaveText('12 tickets · 2026-08-02 — 2026-08-31');
+});

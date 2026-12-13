@@ -83,6 +83,11 @@ export const supportFeedbackTool: AgentTool<z.infer<typeof inputSchema>, Support
         });
       }
     }
+    // Keep ranked SKU evidence first. The filtered total includes unmatched
+    // tickets too, so it cannot be reconstructed from the leading SKUs.
+    if (product === null && report.rows.length > 0) {
+      addCount(`Total ${categoryLabel}`, report.rows.length, filters);
+    }
     if (report.unmatched > 0) {
       addCount(`Unmatched SKU · ${categoryLabel}`, report.unmatched, { ...filters, productId: UNMATCHED_SUPPORT_PRODUCT });
     }

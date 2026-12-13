@@ -80,3 +80,28 @@ it('keeps tool-ranked evidence even when the model responds without figure facts
   expect(result.citations.refs[0]?.value).toBe(5);
   expect(result.answer?.facts[0]?.some((segment) => segment.kind === 'link' && segment.href.startsWith('/support?'))).toBe(true);
 });
+
+it.each([
+  { category: null, count: 12, href: '/support?range=30' },
+  { category: 'shipping', count: 4, href: '/support?range=30&category=shipping' },
+])('cites the complete ticket total including unmatched cases ($category)', async ({ category, count, href }) => {
+  const result = await runTool('get_support_feedback', { category }, data);
+  if (result.status !== 'ok') throw new Error(result.status);
+  const totals = result.meta.refs.filter((ref) => ref.productId === null);
+  expect(totals).toHaveLength(1);
+  expect(totals[0]).toMatchObject({ value: count, href });
+  expect(result.meta.refs.some((ref) => ref.productId === 'unmatched')).toBe(true);
+});
+
+it('shows a linked total in both normal and fallback answers', async () => {
+  const offline = createScriptedModel('offline', (messages) => {
+    if (messages.some((message) => message.role === 'tool')) throw new Error('offline');
+    return { type: 'tool_calls', calls: [{ id: 'a', name: 'get_support_feedback', arguments: '{}' }] };
+  });
+  for (const model of [createDemoModel(), offline]) {
+    const result = await runAgentTurn({ question: '过去 30 天共有多少工单？', history: [], scope: DEFAULT_SCOPE }, { model, ...data });
+    expect(result.status).toBe(model === offline ? 'fallback' : 'answered');
+    expect(result.answer?.facts.flat()).toContainEqual(expect.objectContaining({ kind: 'link', text: '12', href: '/support?range=30' }));
+    expect(result.citations.refs.find((ref) => ref.productId === null)?.value).toBe(12);
+  }
+});

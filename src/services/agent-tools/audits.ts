@@ -1,3 +1,4 @@
+import { resolveProduct } from '@/domain/product-lookup';
 import { z } from 'zod';
 import { auditHref } from '@/domain/agent/links';
 import { currentAudit } from '@/domain/audit-preview';
@@ -49,7 +50,7 @@ export const auditFindingsInput = z.strictObject({
     .array(z.string().min(1).max(80))
     .max(20)
     .default([])
-    .describe('Product ids or SKUs to restrict to. Empty = every page.'),
+    .describe('Product ids, SKUs, full names or unique title prefixes. Empty = every page.'),
   minSeverity: z.enum(SEVERITIES).default('info'),
 });
 
@@ -114,10 +115,8 @@ export const auditFindingsTool: AgentTool<AuditFindingsInput, AuditFindingsData>
     if (input.products.length > 0) {
       wanted = new Set();
       for (const key of input.products) {
-        const product = state.products.find(
-          (candidate) => candidate.id === key || candidate.sku.toLowerCase() === key.toLowerCase(),
-        );
-        if (product === undefined) notFound.push(key);
+        const product = resolveProduct(key, state.products);
+        if (product === null) notFound.push(key);
         else wanted.add(product.id);
       }
     }
@@ -226,7 +225,7 @@ export const auditFindingsTool: AgentTool<AuditFindingsInput, AuditFindingsData>
 
     const gaps: Gap[] = notFound.map((key) => ({
       code: 'product-not-found' as const,
-      message: `No product in the catalogue matches "${key}".`,
+      message: `No unique product matches "${key}". Try a full name or SKU.`,
     }));
     const computed = pages.filter((page) => page.origin === 'computed-on-request');
     if (computed.length > 0) {

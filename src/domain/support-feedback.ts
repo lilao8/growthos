@@ -1,5 +1,5 @@
 import { isWithinWindow, type DateWindow } from './demo-window';
-import type { Product } from './types';
+import { productKey as normalized, type CatalogueProduct } from './product-lookup';
 
 const RULES = [
   { id: 'shipping', label: 'Shipping', pattern: /\b(delivery|shipment|tracking|parcel|carrier)\b/i },
@@ -15,7 +15,7 @@ export const SUPPORT_CATEGORIES = [
 ];
 
 export type SupportCategory = (typeof SUPPORT_CATEGORIES)[number]['id'];
-export type SupportProduct = Pick<Product, 'id' | 'sku' | 'title'>;
+export type SupportProduct = CatalogueProduct;
 
 export interface SupportTicket {
   id: string;
@@ -45,10 +45,6 @@ export function supportCategoryLabel(id: SupportCategory): string {
   return SUPPORT_CATEGORIES.find((category) => category.id === id)?.label ?? id;
 }
 
-function normalized(value: string): string {
-  return value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
-}
-
 export function classifySupportTicket(ticket: SupportTicket, catalogue: readonly SupportProduct[]): ClassifiedTicket {
   const categories = RULES.filter(({ pattern }) => pattern.test(ticket.summary));
   const sku = normalized(ticket.sku ?? '');
@@ -63,15 +59,7 @@ export function classifySupportTicket(ticket: SupportTicket, catalogue: readonly
   };
 }
 
-/** Operators can type a unique name prefix. Ticket attribution always uses exact matches. */
-export function supportProductForQuery(query: string, catalogue: readonly SupportProduct[]): SupportProduct | null {
-  const key = normalized(query);
-  if (key === '') return null;
-  const exact = catalogue.filter(({ id, sku, title }) => [id, sku, title].some((value) => normalized(value) === key));
-  if (exact.length > 0) return exact.length === 1 ? exact[0]! : null;
-  const prefixes = catalogue.filter(({ title }) => normalized(title).startsWith(`${key} `));
-  return prefixes.length === 1 ? prefixes[0]! : null;
-}
+export { resolveProduct as supportProductForQuery } from './product-lookup';
 
 export function summarizeSupport(
   tickets: readonly SupportTicket[],
