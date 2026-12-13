@@ -43,6 +43,16 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run test -- --run
+      - name: Evaluate offline Agent scenarios
+        if: matrix.node == '24'
+        run: npm run agent:eval
+      - uses: actions/upload-artifact@v7
+        if: always() && matrix.node == '24'
+        with:
+          name: agent-evaluation
+          path: reports/agent-eval/
+          retention-days: 14
+          if-no-files-found: warn
       - run: npm run test:integration -- --run
 
   e2e:
