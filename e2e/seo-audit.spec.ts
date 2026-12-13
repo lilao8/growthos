@@ -21,6 +21,8 @@ async function runAllAudits(page: Page): Promise<void> {
   await gotoReady(page, '/seo');
   await page.getByTestId('run-all-audits').click();
   await expect(page.getByTestId('run-all-message')).toContainText(/Audited \d+ pages/);
+  // The completion notice can render before the refreshed overview.
+  await expect(page.getByTestId('seo-metric-score-value')).toHaveText(/^\d+$/);
 }
 
 test('before any audit, nothing claims a score', async ({ page }) => {

@@ -1,3 +1,4 @@
+import { fnv1a } from './fingerprint';
 import type { AuditKind, PageSnapshot } from './types';
 
 /**
@@ -10,18 +11,7 @@ import type { AuditKind, PageSnapshot } from './types';
  *
  * The hash is FNV-1a: small, fast and deterministic. It is not a security
  * primitive and does not need to be.
- */
-
-function fnv1a(input: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(16).padStart(8, '0');
-}
-
-/**
+ *
  * Only the fields an audit actually reads take part, so an unrelated change
  * (a new capture date, for instance) does not invalidate a still-valid result.
  */

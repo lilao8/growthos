@@ -23,6 +23,8 @@ async function runAllGeoAudits(page: Page): Promise<void> {
   await expect(page.getByTestId('run-all-geo-message')).toContainText(
     /Audited \d+ pages/,
   );
+  // The completion notice can render before the refreshed overview.
+  await expect(page.getByTestId('geo-metric-score-value')).toHaveText(/^\d+$/);
 }
 
 test('before any audit, nothing claims a readiness score', async ({ page }) => {

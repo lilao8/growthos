@@ -1,3 +1,4 @@
+import { browserWriteLock } from './browser-write-lock';
 import type { DemoState, DemoStateRepository } from './types';
 import { createStoredState } from './stored-state';
 
@@ -63,11 +64,6 @@ export function createBrowserStateRepository(
     read: () => storage().getItem(key),
     write: (value) => storage().setItem(key, value),
     clear: () => storage().removeItem(key),
-    async exclusive<T>(work: () => T): Promise<T> {
-      // One lock per namespace across tabs. Without Web Locks, the entire
-      // read/modify/write still runs synchronously in this JavaScript realm.
-      const locks = globalThis.navigator?.locks;
-      return locks ? locks.request(key, work) : work();
-    },
+    exclusive: (work) => browserWriteLock(key, () => storage().getItem(key), work),
   });
 }
