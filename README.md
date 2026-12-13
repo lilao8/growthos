@@ -193,6 +193,10 @@ npm run perf
 
 不做阈值断言是刻意的：在开发机上对毫秒数设断言只会得到一个不稳定且没有信息量的门禁。实测结果记录在 [Dispatch 9 报告](docs/reports/dispatch-09.md)。
 
+**离线评估 Ops Agent**。运行 `npm run agent:eval`，不需要 API key。评估从“过去 7 天有多少客服工单？”追问到“只看 Ridgeline 2P 呢？”，检查 Agent 能否把 4 张工单收窄为 2 张，保留 7 天窗口，并链接到对应列表。当前替身的 9 轮常规提问、5 轮故障测试、历史真实模型与历史替身回放分别统计。
+
+结果见 `reports/agent-eval/summary.md`。GitHub Actions 在 Node 24 上生成 `agent-evaluation` 附件。跨版本对比使用去掉耗时与提交号的 `comparison.json`。详见[评估口径与复现步骤](docs/27-agent-evaluation.md)和[验收结果](docs/reports/dispatch-27.md)。
+
 **本地运行 Ops Agent**：`/agent` 页面的实时问答默认关闭。复制 `.env.example` 为 `.env.local`，设 `AGENT_LIVE_ENABLED=true`，再选模型：`AGENT_MODEL_PROVIDER=scripted`（内置替身，不调用外部服务），或 `openai`（需要 `OPENAI_API_KEY`、`AGENT_MODEL`；gpt-5.6-terra 还需 `AGENT_REASONING_EFFORT=none`）。每分钟 token 额度低的账户可用 `AGENT_MAX_INPUT_CHARS` 等变量调小预算。公开部署不设这些变量，访客只能看 `/agent/replays` 的录制，不会触发模型调用。录制新回放：`npm run agent:record`。
 
 **清空演示数据**：打开应用内 About this project 页面底部的 Demo data 面板。这是全项目唯一会清除存储的入口，需要二次确认，且只删除本项目命名空间下的键。
@@ -325,5 +329,6 @@ npm run perf
 | 24 | [存储安全、并发更新与 Agent 请求精简](docs/24-state-safety.md) | [报告](docs/reports/dispatch-24.md) |
 | 25 | [Agent 商品范围与证据](docs/25-agent-scope.md) | [报告](docs/reports/dispatch-25.md) |
 | 26 | [Agent 编排器模块化](docs/26-agent-orchestration.md) | [报告](docs/reports/dispatch-26.md) |
+| 27 | [Agent 离线评估](docs/27-agent-evaluation.md) | [报告](docs/reports/dispatch-27.md) |
 
 > 报告是**过程记录**，写的是当时实测到的数字。数据集在 Dispatch 6、8、11 调整过，所以早期报告里的某些数值与当前不同——这是刻意保留的，回改会把"当时确实测到这个数"变成事后修饰。当前数值以最新报告和应用本身为准。
