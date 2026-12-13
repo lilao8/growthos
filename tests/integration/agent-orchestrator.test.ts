@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { getEventListeners } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 import { runAgentTurn, type AgentDeps, type AgentEvent, type AgentTurnResult } from '@/services/agent/orchestrator';
 import { createDemoModel, createScriptedModel, currentQuestion, resultsSince } from '@/services/agent/scripted-model';
@@ -628,5 +629,77 @@ describe('limits', () => {
     const { result } = await ask(MAIN, DEFAULT_SCOPE, { model, limits: { maxModelSteps: 3 } });
     expect(result.status).toBe('failed');
     expect(result.notes.some((note) => note.includes('3 steps'))).toBe(true);
+  });
+});
+
+describe('turn boundaries', () => {
+  it('keeps parallel turns isolated through repair, tool use and accounting', async () => {
+    const run = (sku: string, tokens: number) => {
+      let step = 0;
+      const model = createScriptedModel(sku, async () => {
+        await Promise.resolve();
+        const usage = { promptTokens: tokens, completionTokens: 1 };
+        if (++step === 1) return { type: 'tool_calls', usage, calls: [
+          { id: 'scope', name: 'set_analysis_scope', arguments: JSON.stringify({ products: [sku] }) },
+          { id: 'tickets', name: 'get_support_feedback', arguments: '{}' },
+        ] };
+        return { type: 'final', content: step === 2 ? 'invalid' : JSON.stringify({
+          summary: 'Check the linked tickets.', facts: [], findings: [], gaps: [],
+        }), usage };
+      });
+      return ask('Inspect support feedback', DEFAULT_SCOPE, { model });
+    };
+    const turns = await Promise.all([run('NT-TENT-RDG2', 10), run('NT-TENT-RDG3', 20)]);
+    for (const [index, { result, events }] of turns.entries()) {
+      const product = index === 0 ? 'prd_ridgeline_2p_tent' : 'prd_ridgeline_3p_tent';
+      const tokens = index === 0 ? 10 : 20;
+      expect(result.scope.products).toEqual([product]);
+      expect(result.toolCalls[1]?.input).toMatchObject({ products: [product] });
+      expect(result.usage).toEqual({ requests: 3, promptTokens: 3 * tokens, completionTokens: 3, largestPromptTokens: tokens });
+      expect(result.validation).toEqual([{ issueCodes: ['invalid-json'] }, { issueCodes: [] }]);
+      expect(events.map(({ type }) => type)).toEqual([
+        'started', 'scope', 'tool-end', 'tool-start', 'tool-end', 'answering', 'repairing', 'answering', 'done',
+      ]);
+      expect(events.at(-1)).toEqual({ type: 'done', result });
+    }
+  });
+
+  it('releases the outer cancellation listener and timer if started cannot be delivered', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const remove = vi.spyOn(controller.signal, 'removeEventListener');
+    try {
+      await expect(runAgentTurn({ question: MAIN, history: [], scope: DEFAULT_SCOPE },
+        deps({ signal: controller.signal }), () => { throw new Error('stream closed'); },
+      )).rejects.toThrow('stream closed');
+      expect(remove).toHaveBeenCalledWith('abort', expect.any(Function));
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      remove.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it('detaches the deadline listener when an unresponsive model is abandoned', async () => {
+    vi.useFakeTimers();
+    const signals: AbortSignal[] = [];
+    try {
+      const model = {
+        id: 'never-settles',
+        next(_request: unknown, signal: AbortSignal): Promise<ModelTurn> {
+          signals.push(signal);
+          return new Promise(() => {});
+        },
+      };
+      const pending = ask(MAIN, DEFAULT_SCOPE, { model, limits: { turnTimeoutMs: 5 } });
+      await vi.advanceTimersByTimeAsync(6);
+      const { result } = await pending;
+      expect(result.status).toBe('failed');
+      expect(signals).toHaveLength(1);
+      expect(getEventListeners(signals[0]!, 'abort')).toHaveLength(0);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -5,21 +5,14 @@ import {
   validateAnswer,
   type AnswerContext,
   type AnswerIssue,
-  type CitableAudit,
-  type CitableComparison,
-  type CitableRef,
 } from '@/domain/agent/answer';
 import { looksLikeActionRequest } from '@/domain/agent/intent';
-import { AGENT_PRIORITY_VERSION, rankFindings } from '@/domain/agent/priority';
-import type { MetricRef } from '@/domain/agent/refs';
+import { AGENT_PRIORITY_VERSION } from '@/domain/agent/priority';
 import { fallbackAnswer, renderAnswer, type RenderedAnswer } from '@/domain/agent/answer-render';
 import { scopeWindow, type ConversationScope } from '@/domain/agent/scope';
-import type { DateWindow } from '@/domain/demo-window';
 import { AGENT_TOOLS, runTool, type RunToolOutcome } from '@/services/agent-tools/registry';
-import type { AgentFinding, AuditRef, ProvidedState } from '@/services/agent-tools/types';
-import type { TrafficRepository } from '@/repositories/traffic-repository';
-import { AnswerContextBuilder, type ToolGap } from './answer-context';
-import type { AgentMessage, ModelClient, ToolCall, ToolSpec } from './model';
+import { AnswerContextBuilder } from './answer-context';
+import type { AgentMessage, ToolCall, ToolSpec } from './model';
 import { BUDGET_NUDGE, systemPrompt } from './prompt';
 import {
   applyScopeUpdate,
@@ -27,27 +20,12 @@ import {
   SCOPE_TOOL_NAME,
   scopeUpdateInput,
 } from './scope-tool';
+import { DEFAULT_LIMITS, type AgentDeps, type AgentLimits, type AgentEvent, type AgentTurnInput, type AgentTurnResult, type ToolCallRecord } from './turn-types';
+import { forModel, skippedToolResult } from './budget/result-compactor';
+import { Timeout, withTimeout, withTurnDeadline } from './execution/deadline';
 
-/**
- * One turn of the analysis agent.
- *
- * The loop: the model picks tools, GrowthOS validates and runs them, the model
- * answers, GrowthOS validates the answer. Limits are enforced here, not asked
- * of the model. Nothing in this module writes: tools receive the visitor's
- * state as a value and the traffic repository only loads.
- */
-
-export interface AgentLimits {
-  maxToolCalls: number;
-  toolTimeoutMs: number;
-  turnTimeoutMs: number;
-  /** Model round trips, including the one repair. Bounds a model that never answers. */
-  maxModelSteps: number;
-  /** Characters of one tool result sent to the model, after compaction. */
-  maxToolResultChars: number;
-  /** Characters of all messages sent to the model in one turn. */
-  maxInputChars: number;
-}
+export { DEFAULT_LIMITS, forModel };
+export type { AgentDeps, AgentLimits, AgentEvent, AgentTurnInput, AgentTurnResult, PriorTurn, ToolCallRecord } from './turn-types';
 
 /**
  * The smallest share worth running a tool for: its status and a few figures.
@@ -61,107 +39,6 @@ const ANSWER_RESERVE_SHARE = 0.1;
 
 /** Room taken by the short reply sent for a call that is not run. */
 const SKIPPED_CALL_CHARS = 200;
-
-export const DEFAULT_LIMITS: AgentLimits = {
-  maxToolCalls: 8,
-  toolTimeoutMs: 5_000,
-  turnTimeoutMs: 60_000,
-  maxModelSteps: 12,
-  maxToolResultChars: 24_000,
-  maxInputChars: 160_000,
-};
-
-export interface PriorTurn {
-  question: string;
-  /** Plain-text summary of the previous answer, for context only. */
-  answerSummary: string;
-}
-
-export interface AgentTurnInput {
-  question: string;
-  history: readonly PriorTurn[];
-  scope: ConversationScope;
-}
-
-export interface AgentDeps {
-  model: ModelClient;
-  traffic: TrafficRepository;
-  state: ProvidedState;
-  now: () => string;
-  limits?: Partial<AgentLimits>;
-  signal?: AbortSignal;
-}
-
-export interface ToolCallRecord {
-  id: string;
-  name: string;
-  /** Arguments as executed, after the current scope filled any omitted fields. */
-  input: unknown;
-  status: string;
-  summary: string;
-}
-
-export type AgentEvent =
-  | { type: 'started'; scope: ConversationScope; window: DateWindow; model: string }
-  | { type: 'scope'; scope: ConversationScope; window: DateWindow }
-  | { type: 'tool-start'; id: string; name: string; input: unknown }
-  | { type: 'tool-end'; record: ToolCallRecord }
-  | { type: 'answering' }
-  | { type: 'repairing'; issues: AnswerIssue[] }
-  | { type: 'done'; result: AgentTurnResult };
-
-export interface AgentTurnResult {
-  /** answered: the model's answer passed; fallback: GrowthOS built it; failed: nothing usable. */
-  status: 'answered' | 'fallback' | 'failed';
-  answer: RenderedAnswer | null;
-  scope: ConversationScope;
-  window: DateWindow;
-  toolCalls: ToolCallRecord[];
-  /** Gaps reported by the tools, in GrowthOS's own words, with links to the figures behind them. */
-  toolGaps: ToolGap[];
-  /** How lookups were resolved, e.g. a partial name match and how many products it hit. */
-  toolNotes: string[];
-  /** Actions the model tried that do not exist. */
-  refusedActions: string[];
-  /**
-   * True when nothing may be read as having been done: the model tried an
-   * action, or claimed one in its answer. GrowthOS then writes the summary,
-   * so an answer can never say a change was made.
-   */
-  noActionTaken: boolean;
-  /** Tool calls that failed, so a failure is never read as an empty result. */
-  failedChecks: Array<{ name: string; message: string }>;
-  /**
-   * The raw figures, comparisons and audit verdicts the answer shows or rests
-   * on, frozen with the result so a replay can be checked without the tools.
-   */
-  citations: {
-    refs: CitableRef[];
-    comparisons: CitableComparison[];
-    audits: CitableAudit[];
-  };
-  /** Where the figures came from and which rule versions judged them. */
-  provenance: { dataSources: string[]; ruleVersions: string[] };
-  /**
-   * Every answer the model submitted this turn and what validation found in
-   * each, in order. One entry with no codes is a first-time pass; more
-   * entries mean the answer was repaired (or, if it still failed, replaced).
-   */
-  validation: Array<{ issueCodes: string[] }>;
-  /**
-   * Tokens the model reported for this turn, when it reports them: totals,
-   * `requests` = the number of model responses that reported usage (an HTTP
-   * retry inside the adapter is not counted separately), and the largest
-   * single prompt — the one that meets a per-request limit first.
-   */
-  usage: { promptTokens: number; completionTokens: number; requests: number; largestPromptTokens: number } | null;
-  /** Issues from the last validation, when the answer had to be repaired or replaced. */
-  issues: AnswerIssue[];
-  /** Limits hit, timeouts and similar, for the operator. */
-  notes: string[];
-  model: string;
-  message: string | null;
-}
 
 const DATA_TOOL_SPECS: ToolSpec[] = AGENT_TOOLS.map((tool) => ({
   name: tool.name,
@@ -219,202 +96,6 @@ function citationsFor(answer: RenderedAnswer | null, context: AnswerContext): Ag
   return { refs: pick(context.refs), comparisons: pick(context.comparisons), audits: pick(context.audits) };
 }
 
-class Timeout extends Error {}
-
-function withTimeout<T>(work: Promise<T>, ms: number, signal: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Timeout(`timed out after ${ms} ms`)), ms);
-    const abort = (): void => {
-      clearTimeout(timer);
-      reject(new Timeout('the request was cancelled or ran out of time'));
-    };
-    if (signal.aborted) abort();
-    signal.addEventListener('abort', abort, { once: true });
-    work.then(
-      (value) => {
-        clearTimeout(timer);
-        signal.removeEventListener('abort', abort);
-        resolve(value);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        signal.removeEventListener('abort', abort);
-        reject(error instanceof Error ? error : new Error(String(error)));
-      },
-    );
-  });
-}
-
-/**
- * What the model sees of a tool outcome, within a character budget.
- *
- * Full first. Over budget, the raw `data` goes and what an answer may cite is
- * kept, in tiers: the figures the kept findings cite; then each two-period
- * comparison as a pair, with both of its figures and its evidence verdict;
- * then the remaining figures in the tool's own order — which is what a lookup
- * with no finding (product figures, say) is made of. Only when even the
- * findings do not fit are the lowest-ranked findings dropped. The result says
- * what was left out, so the model never mistakes it for complete.
- */
-export function forModel(
-  outcome: RunToolOutcome | { status: 'ok'; scope: ConversationScope },
-  maxChars: number = DEFAULT_LIMITS.maxToolResultChars,
-): string {
-  const full = fullForModel(outcome);
-  if (full.length <= maxChars) return full;
-  // An error or a refusal has no figures to keep: it is cut to the cap.
-  if (!('meta' in outcome) || (outcome.status !== 'ok' && outcome.status !== 'empty')) return tooLarge(outcome.status, maxChars);
-
-  const ranked = rankFindings(outcome.findings).ranked.map((entry) => entry.finding);
-  const ordered = [...ranked, ...outcome.findings.filter((finding) => !ranked.includes(finding))];
-  const comparisons = comparisonsIn(outcome.data);
-  const refsById = new Map(outcome.meta.refs.map((ref) => [ref.refId, ref]));
-
-  const build = (findings: AgentFinding[], keptComparisons: readonly CompactComparison[], extraFigures: ReadonlySet<string>): string | null => {
-    const cited = new Set(findings.flatMap((finding) => finding.refIds));
-    const included = new Set([...cited, ...extraFigures]);
-    // Each kept comparison brings both of its figures, so the pair is whole.
-    for (const comparison of keptComparisons) {
-      included.add(comparison.currentRefId);
-      if (comparison.previousRefId !== null) included.add(comparison.previousRefId);
-    }
-    const refs = outcome.meta.refs.filter((ref) => included.has(ref.refId) && refsById.has(ref.refId));
-    const text = JSON.stringify({
-      status: outcome.status,
-      truncated: {
-        reason: `This result was larger than ${maxChars} characters, so its raw data was left out.`,
-        findingsShown: findings.length,
-        findingsTotal: outcome.findings.length,
-        figuresShown: refs.length,
-        figuresTotal: outcome.meta.refs.length,
-        comparisonsShown: keptComparisons.length,
-        comparisonsTotal: comparisons.length,
-      },
-      window: outcome.meta.window,
-      previousWindow: outcome.meta.previousWindow,
-      findings: findings.map(findingForModel),
-      refs: refs.map(refForModel),
-      comparisons: keptComparisons,
-      auditRefs: outcome.meta.auditRefs.filter((ref) => cited.has(ref.refId)).map(auditForModel),
-      gaps: outcome.meta.gaps,
-    });
-    return text.length <= maxChars ? text : null;
-  };
-
-  for (let keep = ordered.length; keep >= 0; keep -= 1) {
-    const findings = ordered.slice(0, keep);
-    if (build(findings, [], new Set()) === null) continue;
-    // Comparisons first, then plain figures, each in order, each kept if it
-    // still fits and skipped if not — so one item too large never blocks the
-    // smaller ones behind it.
-    const kept: CompactComparison[] = [];
-    for (const comparison of comparisons) {
-      if (build(findings, [...kept, comparison], new Set()) !== null) kept.push(comparison);
-    }
-    const figures = new Set<string>();
-    for (const ref of outcome.meta.refs) {
-      if (build(findings, kept, new Set([...figures, ref.refId])) !== null) figures.add(ref.refId);
-    }
-    return build(findings, kept, figures) ?? '';
-  }
-  return tooLarge(outcome.status, maxChars);
-}
-
-/**
- * The reply for a result that does not fit at all — never longer than the
- * cap, so the per-tool limit holds whatever the result was.
- */
-function tooLarge(status: string, maxChars: number): string {
-  const candidates = [
-    JSON.stringify({ status, truncated: { reason: `This result was too large to send (limit ${maxChars} characters).` } }),
-    JSON.stringify({ status, truncated: true }),
-    JSON.stringify({ truncated: true }),
-    '{}',
-  ];
-  return candidates.find((text) => text.length <= maxChars) ?? '';
-}
-
-function skippedToolResult(status: string, message: string, maxChars: number): string {
-  const content = JSON.stringify({ status, message });
-  return content.length <= maxChars ? content : tooLarge(status, maxChars);
-}
-
-interface CompactComparison {
-  currentRefId: string;
-  previousRefId: string | null;
-  current: number | null;
-  previous: number | null;
-  direction: string;
-  supportsConclusion: boolean;
-}
-
-/** Every two-period comparison in a tool's data, reduced to what an answer may cite. */
-function comparisonsIn(value: unknown, into: CompactComparison[] = []): CompactComparison[] {
-  if (Array.isArray(value)) {
-    for (const item of value) comparisonsIn(item, into);
-    return into;
-  }
-  if (value === null || typeof value !== 'object') return into;
-  const record = value as Record<string, unknown>;
-  const evidence = record['evidence'];
-  if (typeof record['currentRefId'] === 'string' && evidence !== null && typeof evidence === 'object') {
-    into.push({
-      currentRefId: record['currentRefId'],
-      previousRefId: typeof record['previousRefId'] === 'string' ? record['previousRefId'] : null,
-      current: typeof record['current'] === 'number' ? record['current'] : null,
-      previous: typeof record['previous'] === 'number' ? record['previous'] : null,
-      direction: typeof record['direction'] === 'string' ? record['direction'] : 'unknown',
-      supportsConclusion: (evidence as Record<string, unknown>)['supportsConclusion'] === true,
-    });
-    return into;
-  }
-  for (const item of Object.values(record)) comparisonsIn(item, into);
-  return into;
-}
-
-function findingForModel(finding: AgentFinding) {
-  return {
-    id: finding.id,
-    ruleId: finding.ruleId,
-    title: finding.title,
-    priority: finding.priority,
-    strength: finding.strength,
-    affectedSessions: finding.affectedSessions,
-    // What affectedSessions counts, so the prose cannot read a step's sample
-    // as the sessions it lost.
-    sampleLabel: finding.sampleLabel,
-    lostSessions: finding.lostSessions,
-    observed: finding.observed,
-    howToVerify: finding.howToVerify,
-    refIds: finding.refIds,
-    scope: finding.scope,
-  };
-}
-
-function refForModel(ref: MetricRef) {
-  return { refId: ref.refId, label: ref.label, value: ref.value, unit: ref.unit, channel: ref.channel, productId: ref.productId, window: ref.window };
-}
-
-function auditForModel(ref: AuditRef) {
-  return { refId: ref.refId, productId: ref.productId, ruleId: ref.ruleId, status: ref.status, severity: ref.severity, evidence: ref.evidence };
-}
-
-function fullForModel(outcome: RunToolOutcome | { status: 'ok'; scope: ConversationScope }): string {
-  if (outcome.status !== 'ok' && outcome.status !== 'empty') return JSON.stringify(outcome);
-  if (!('meta' in outcome)) return JSON.stringify(outcome);
-  return JSON.stringify({
-    status: outcome.status,
-    window: outcome.meta.window,
-    previousWindow: outcome.meta.previousWindow,
-    data: outcome.data,
-    findings: outcome.findings.map(findingForModel),
-    refs: outcome.meta.refs.map(refForModel),
-    auditRefs: outcome.meta.auditRefs.map(auditForModel),
-    gaps: outcome.meta.gaps,
-    dataSources: outcome.meta.dataSources,
-  });
-}
-
 function summarize(outcome: RunToolOutcome | { status: 'ok'; scope: ConversationScope }): string {
   if ('scope' in outcome) {
     const channel = outcome.scope.channel ?? 'all channels';
@@ -457,13 +138,10 @@ export async function runAgentTurn(
   onEvent: (event: AgentEvent) => void = () => {},
 ): Promise<AgentTurnResult> {
   const limits: AgentLimits = { ...DEFAULT_LIMITS, ...deps.limits };
-  const turn = new AbortController();
-  const turnTimer = setTimeout(() => turn.abort(), limits.turnTimeoutMs);
-  const onOuterAbort = (): void => turn.abort();
-  // An already-aborted signal never fires 'abort' again, so check it now.
-  if (deps.signal?.aborted === true) turn.abort();
-  deps.signal?.addEventListener('abort', onOuterAbort, { once: true });
+  return withTurnDeadline(limits.turnTimeoutMs, deps.signal, (signal) => run(input, deps, onEvent, limits, signal));
+}
 
+async function run(input: AgentTurnInput, deps: AgentDeps, onEvent: (event: AgentEvent) => void, limits: AgentLimits, signal: AbortSignal): Promise<AgentTurnResult> {
   const catalogue = deps.state.value.products;
   const initial = applyScopeUpdate(input.scope, {}, catalogue);
   let scope = initial.status === 'ok' ? initial.scope : input.scope;
@@ -493,8 +171,6 @@ export async function runAgentTurn(
   const finish = (
     result: Omit<AgentTurnResult, 'scope' | 'window' | 'toolCalls' | 'toolGaps' | 'notes' | 'model' | 'refusedActions' | 'failedChecks' | 'noActionTaken' | 'citations' | 'provenance' | 'usage' | 'validation' | 'toolNotes'>,
   ): AgentTurnResult => {
-    clearTimeout(turnTimer);
-    deps.signal?.removeEventListener('abort', onOuterAbort);
     const refusedActions = [...new Set(toolCalls.filter((call) => call.status === 'unknown-tool').map((call) => call.name))];
     // Asked to act, tried to act, or claimed to have acted: in every case
     // nothing was done, and the system says so.
@@ -604,7 +280,7 @@ export async function runAgentTurn(
         outcome = await withTimeout(
           runTool(call.name, effective, { traffic: deps.traffic, state: deps.state, now: deps.now }),
           limits.toolTimeoutMs,
-          turn.signal,
+          signal,
         );
       } catch (cause) {
         const message = cause instanceof Error ? cause.message : 'failed';
@@ -625,133 +301,126 @@ export async function runAgentTurn(
     return forModel(outcome, allowance);
   };
 
-  try {
-    for (let step = 0; step < limits.maxModelSteps; step += 1) {
-      if (turn.signal.aborted) return fallback('The analysis ran out of time before an answer was ready.');
+  for (let step = 0; step < limits.maxModelSteps; step += 1) {
+    if (signal.aborted) return fallback('The analysis ran out of time before an answer was ready.');
 
-      // The whole conversation is resent on every round trip, so the input is
-      // bounded per turn: at the budget no new tools run and the model must
-      // answer; well past it the turn stops.
-      const inputChars = messageChars(messages);
-      if (inputChars > limits.maxInputChars * 1.25) {
-        notes.push(`The input to the model reached ${inputChars} characters, past the ${limits.maxInputChars}-character budget.`);
-        return fallback('The analysis gathered more data than fits in one answer.');
-      }
-      if (inputChars > limits.maxInputChars - answerReserve && !budgetReached) {
-        budgetReached = true;
-        notes.push(`The input budget of ${limits.maxInputChars} characters was reached, so no further tools were run.`);
-      }
-      if (budgetReached && !budgetAnnounced) {
-        budgetAnnounced = true;
-        messages.push({ role: 'user', content: BUDGET_NUDGE });
-      }
+    // The whole conversation is resent on every round trip, so the input is
+    // bounded per turn: at the budget no new tools run and the model must
+    // answer; well past it the turn stops.
+    const inputChars = messageChars(messages);
+    if (inputChars > limits.maxInputChars * 1.25) {
+      notes.push(`The input to the model reached ${inputChars} characters, past the ${limits.maxInputChars}-character budget.`);
+      return fallback('The analysis gathered more data than fits in one answer.');
+    }
+    if (inputChars > limits.maxInputChars - answerReserve && !budgetReached) {
+      budgetReached = true;
+      notes.push(`The input budget of ${limits.maxInputChars} characters was reached, so no further tools were run.`);
+    }
+    if (budgetReached && !budgetAnnounced) {
+      budgetAnnounced = true;
+      messages.push({ role: 'user', content: BUDGET_NUDGE });
+    }
 
-      let reply;
-      try {
-        reply = await withTimeout(
-          deps.model.next({ messages, tools: TOOL_SPECS }, turn.signal),
-          Math.max(1, limits.turnTimeoutMs),
-          turn.signal,
-        );
-      } catch (cause) {
-        const reason =
-          cause instanceof Timeout
-            ? 'The analysis ran out of time before an answer was ready.'
-            : `The model could not be reached (${cause instanceof Error ? cause.message : 'unknown error'}).`;
-        notes.push(reason);
-        return fallback(reason);
-      }
+    let reply;
+    try {
+      reply = await withTimeout(
+        deps.model.next({ messages, tools: TOOL_SPECS }, signal),
+        Math.max(1, limits.turnTimeoutMs),
+        signal,
+      );
+    } catch (cause) {
+      const reason =
+        cause instanceof Timeout
+          ? 'The analysis ran out of time before an answer was ready.'
+          : `The model could not be reached (${cause instanceof Error ? cause.message : 'unknown error'}).`;
+      notes.push(reason);
+      return fallback(reason);
+    }
 
-      if (reply.usage !== undefined) {
-        usage = {
-          promptTokens: (usage?.promptTokens ?? 0) + reply.usage.promptTokens,
-          completionTokens: (usage?.completionTokens ?? 0) + reply.usage.completionTokens,
-          requests: (usage?.requests ?? 0) + 1,
-          largestPromptTokens: Math.max(usage?.largestPromptTokens ?? 0, reply.usage.promptTokens),
-        };
-      }
+    if (reply.usage !== undefined) {
+      usage = {
+        promptTokens: (usage?.promptTokens ?? 0) + reply.usage.promptTokens,
+        completionTokens: (usage?.completionTokens ?? 0) + reply.usage.completionTokens,
+        requests: (usage?.requests ?? 0) + 1,
+        largestPromptTokens: Math.max(usage?.largestPromptTokens ?? 0, reply.usage.promptTokens),
+      };
+    }
 
-      if (reply.type === 'tool_calls') {
-        messages.push({ role: 'assistant', content: null, toolCalls: reply.calls });
-        for (const [index, call] of reply.calls.entries()) {
-          // A cancelled or timed-out turn starts nothing new, even mid-batch.
-          if (turn.signal.aborted) {
-            const message = 'Not run: the request was cancelled or ran out of time.';
-            messages.push({ role: 'tool', toolCallId: call.id, name: call.name, content: skippedToolResult('cancelled', message, limits.maxToolResultChars) });
-            toolCalls.push({ id: call.id, name: call.name, input: call.arguments, status: 'cancelled', summary: message });
-            continue;
-          }
-          // Each result's share of what is left of the turn budget, after the
-          // room kept for answering and for the replies to the calls after
-          // it — checked before every call, so a parallel batch stops as soon
-          // as the budget is spent instead of running past it.
-          const callsLeft = reply.calls.length - index;
-          const remaining =
-            limits.maxInputChars - answerReserve - messageChars(messages) - SKIPPED_CALL_CHARS * (callsLeft - 1);
-          const allowance = Math.min(limits.maxToolResultChars, Math.floor(remaining / callsLeft));
-          if (!budgetReached && allowance < Math.min(MIN_TOOL_RESULT_CHARS, limits.maxToolResultChars)) {
-            budgetReached = true;
-            notes.push(`The input budget of ${limits.maxInputChars} characters was reached, so no further tools were run.`);
-          }
-          if (budgetReached) {
-            const message = 'Not run: the input budget for this question has been reached.';
-            messages.push({ role: 'tool', toolCallId: call.id, name: call.name, content: skippedToolResult('budget-reached', message, limits.maxToolResultChars) });
-            toolCalls.push({ id: call.id, name: call.name, input: call.arguments, status: 'budget-reached', summary: message });
-            continue;
-          }
-          if (toolCallsUsed >= limits.maxToolCalls) {
-            const refused = { status: 'limit-reached', message: `The limit of ${limits.maxToolCalls} tool calls per question has been reached.` };
-            messages.push({ role: 'tool', toolCallId: call.id, name: call.name, content: skippedToolResult('limit-reached', refused.message, limits.maxToolResultChars) });
-            toolCalls.push({ id: call.id, name: call.name, input: call.arguments, status: 'limit-reached', summary: refused.message });
-            if (!limitAnnounced) notes.push(refused.message);
-            limitAnnounced = true;
-            continue;
-          }
-          toolCallsUsed += 1;
-          const content = await runCall(call, allowance);
-          messages.push({ role: 'tool', toolCallId: call.id, name: call.name, content });
+    if (reply.type === 'tool_calls') {
+      messages.push({ role: 'assistant', content: null, toolCalls: reply.calls });
+      for (const [index, call] of reply.calls.entries()) {
+        // A cancelled or timed-out turn starts nothing new, even mid-batch.
+        if (signal.aborted) {
+          const message = 'Not run: the request was cancelled or ran out of time.';
+          messages.push({ role: 'tool', toolCallId: call.id, name: call.name, content: skippedToolResult('cancelled', message, limits.maxToolResultChars) });
+          toolCalls.push({ id: call.id, name: call.name, input: call.arguments, status: 'cancelled', summary: message });
+          continue;
         }
-        if (limitAnnounced) {
-          messages.push({ role: 'user', content: 'No more tool calls are available for this question. Answer now with what you have, and list what you could not check as gaps.' });
+        // Each result's share of what is left of the turn budget, after the
+        // room kept for answering and for the replies to the calls after
+        // it — checked before every call, so a parallel batch stops as soon
+        // as the budget is spent instead of running past it.
+        const callsLeft = reply.calls.length - index;
+        const remaining =
+          limits.maxInputChars - answerReserve - messageChars(messages) - SKIPPED_CALL_CHARS * (callsLeft - 1);
+        const allowance = Math.min(limits.maxToolResultChars, Math.floor(remaining / callsLeft));
+        if (!budgetReached && allowance < Math.min(MIN_TOOL_RESULT_CHARS, limits.maxToolResultChars)) {
+          budgetReached = true;
+          notes.push(`The input budget of ${limits.maxInputChars} characters was reached, so no further tools were run.`);
         }
-        continue;
+        if (budgetReached) {
+          const message = 'Not run: the input budget for this question has been reached.';
+          messages.push({ role: 'tool', toolCallId: call.id, name: call.name, content: skippedToolResult('budget-reached', message, limits.maxToolResultChars) });
+          toolCalls.push({ id: call.id, name: call.name, input: call.arguments, status: 'budget-reached', summary: message });
+          continue;
+        }
+        if (toolCallsUsed >= limits.maxToolCalls) {
+          const refused = { status: 'limit-reached', message: `The limit of ${limits.maxToolCalls} tool calls per question has been reached.` };
+          messages.push({ role: 'tool', toolCallId: call.id, name: call.name, content: skippedToolResult('limit-reached', refused.message, limits.maxToolResultChars) });
+          toolCalls.push({ id: call.id, name: call.name, input: call.arguments, status: 'limit-reached', summary: refused.message });
+          if (!limitAnnounced) notes.push(refused.message);
+          limitAnnounced = true;
+          continue;
+        }
+        toolCallsUsed += 1;
+        const content = await runCall(call, allowance);
+        messages.push({ role: 'tool', toolCallId: call.id, name: call.name, content });
       }
-
-      onEvent({ type: 'answering' });
-      messages.push({ role: 'assistant', content: reply.content, toolCalls: [] });
-
-      let answer;
-      try {
-        answer = agentAnswerSchema.parse(parseAnswerJson(reply.content));
-      } catch (cause) {
-        issues = [{ finding: null, code: 'invalid-json', message: `The answer is not valid JSON in the required shape: ${cause instanceof Error ? cause.message.slice(0, 300) : 'unparseable'}` }];
-        validationLog.push(['invalid-json']);
-        if (repaired) return fallback('The model did not return a usable answer.');
-        repaired = true;
-        onEvent({ type: 'repairing', issues });
-        messages.push({ role: 'user', content: repairRequest(issues) });
-        continue;
+      if (limitAnnounced) {
+        messages.push({ role: 'user', content: 'No more tool calls are available for this question. Answer now with what you have, and list what you could not check as gaps.' });
       }
+      continue;
+    }
 
-      const built = context.build(scope.channel);
-      issues = validateAnswer(answer, built);
-      validationLog.push([...new Set(issues.map((issue) => issue.code))]);
-      if (issues.some((issue) => issue.code === 'action-claim')) actionClaimed = true;
-      if (issues.length === 0) {
-        return finish({ status: 'answered', answer: renderAnswer(answer, built, 'model'), issues: [], message: null });
-      }
-      if (repaired) return fallback("The model's answer did not pass validation after one correction.");
+    onEvent({ type: 'answering' });
+    messages.push({ role: 'assistant', content: reply.content, toolCalls: [] });
+
+    let answer;
+    try {
+      answer = agentAnswerSchema.parse(parseAnswerJson(reply.content));
+    } catch (cause) {
+      issues = [{ finding: null, code: 'invalid-json', message: `The answer is not valid JSON in the required shape: ${cause instanceof Error ? cause.message.slice(0, 300) : 'unparseable'}` }];
+      validationLog.push(['invalid-json']);
+      if (repaired) return fallback('The model did not return a usable answer.');
       repaired = true;
       onEvent({ type: 'repairing', issues });
       messages.push({ role: 'user', content: repairRequest(issues) });
+      continue;
     }
 
-    notes.push(`The model did not finish within ${limits.maxModelSteps} steps.`);
-    return fallback('The model did not finish its answer.');
-  } finally {
-    // Every exit — answer, fallback, failure or an unexpected throw — releases
-    // the timer and the listener, so nothing outlives the turn.
-    clearTimeout(turnTimer);
-    deps.signal?.removeEventListener('abort', onOuterAbort);
+    const built = context.build(scope.channel);
+    issues = validateAnswer(answer, built);
+    validationLog.push([...new Set(issues.map((issue) => issue.code))]);
+    if (issues.some((issue) => issue.code === 'action-claim')) actionClaimed = true;
+    if (issues.length === 0) {
+      return finish({ status: 'answered', answer: renderAnswer(answer, built, 'model'), issues: [], message: null });
+    }
+    if (repaired) return fallback("The model's answer did not pass validation after one correction.");
+    repaired = true;
+    onEvent({ type: 'repairing', issues });
+    messages.push({ role: 'user', content: repairRequest(issues) });
   }
+
+  notes.push(`The model did not finish within ${limits.maxModelSteps} steps.`);
+  return fallback('The model did not finish its answer.');
 }
