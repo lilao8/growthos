@@ -89,7 +89,11 @@ const LIMITATIONS = [
   },
   {
     heading: 'GEO does not measure AI behaviour',
-    body: 'No AI API is called anywhere in this project. The GEO audit checks whether a page is structured so an answer could be extracted from it — direct answers, facts, sources, schema. It cannot observe whether any assistant actually cites the page, and it never claims to.',
+    body: 'The GEO audit makes no model calls. It checks page structure, including direct answers, facts, sources and schema. It cannot tell whether an assistant cites the page.',
+  },
+  {
+    heading: 'Ops Agent uses demo data',
+    body: 'The public demo replays saved conversations without calling a model. A recording shows when GrowthOS used tool results after a draft failed validation. Live questions require an explicitly enabled provider. The agent has read-only tools and cannot send replies or change recommendations.',
   },
   {
     heading: 'Attribution is last-touch and single-channel',

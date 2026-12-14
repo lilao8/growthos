@@ -6,7 +6,7 @@
 
 无需登录，直接可用。数据由固定 seed 生成，线上与本地逐位一致。编辑与决策保存在你自己浏览器的本地存储里，不会影响其他访问者；应用内提供 demo reset。建议从 [Dashboard](https://growthos-michaell1.vercel.app/dashboard) 进入，按下文[演示路径](#演示路径与讲解提纲)浏览。
 
-想看 Agent 如何给出可核对的数字，可以直接打开[客服反馈回放](https://growthos-michaell1.vercel.app/agent/replays/live-support-feedback)，点进件数查看对应的[模拟工单](https://growthos-michaell1.vercel.app/support)。
+**一分钟看懂 Ops Agent**。从 [5 张商品工单](docs/screenshots/18-agent-demo.png)追问到 [3 张配送工单](docs/screenshots/19-agent-follow-up.png)，再打开工单逐条核对。当前分支从 Dashboard 的 **Explore Ops Agent** 进入，详见[演示讲解](docs/28-agent-demo.md)。也可直接浏览线上的[原始客服反馈回放](https://growthos-michaell1.vercel.app/agent/replays/live-support-feedback)。
 
 ![Dashboard](docs/screenshots/01-dashboard.png)
 
@@ -58,6 +58,7 @@ GrowthOS 针对四类具体的失效方式设计：
 | **Amazon Ads** | 哪些搜索词值得投，哪些在烧钱？ | Search Term 报表分析、ACOS/TACOS/CTR/CVR/CPC、收割与否定候选、Unit Session Percentage 与自然占比 |
 | **Recommendations** | 综合以上，周一早上该做什么？ | 汇总五类来源的统一任务清单，稳定 ID、影响/工作量四象限、证据、深链、完成状态持久化 |
 | **Support Feedback** | 哪些 SKU 的客服反馈最多，问题集中在哪？ | 模拟工单按 SKU 和问题分类聚合，保留未匹配工单，Ops Agent 的件数可跳转到对应工单 |
+| **Ops Agent** | 发现问题后，能否追问并核对依据？ | 公开演示提供四个可交互的录制场景，保留模型校验和降级记录。本地可启用只读问答 |
 | **About this project** | 我在看什么，该信到什么程度？ | 动机、问题、模块关系、模型局限、演示路径、**demo reset** |
 
 ## 技术架构
@@ -197,13 +198,18 @@ npm run perf
 
 结果见 `reports/agent-eval/summary.md`。GitHub Actions 在 Node 24 上生成 `agent-evaluation` 附件。跨版本对比使用去掉耗时与提交号的 `comparison.json`。详见[评估口径与复现步骤](docs/27-agent-evaluation.md)和[验收结果](docs/reports/dispatch-27.md)。
 
-**本地运行 Ops Agent**：`/agent` 页面的实时问答默认关闭。复制 `.env.example` 为 `.env.local`，设 `AGENT_LIVE_ENABLED=true`，再选模型：`AGENT_MODEL_PROVIDER=scripted`（内置替身，不调用外部服务），或 `openai`（需要 `OPENAI_API_KEY`、`AGENT_MODEL`；gpt-5.6-terra 还需 `AGENT_REASONING_EFFORT=none`）。每分钟 token 额度低的账户可用 `AGENT_MAX_INPUT_CHARS` 等变量调小预算。公开部署不设这些变量，访客只能看 `/agent/replays` 的录制，不会触发模型调用。录制新回放：`npm run agent:record`。
+**本地运行 Ops Agent**：`/agent` 页面的实时问答默认关闭。复制 `.env.example` 为 `.env.local`，设 `AGENT_LIVE_ENABLED=true`，再选模型：`AGENT_MODEL_PROVIDER=scripted`（内置替身，不调用外部服务），或 `openai`（需要 `OPENAI_API_KEY`、`AGENT_MODEL`；gpt-5.6-terra 还需 `AGENT_REASONING_EFFORT=none`）。每分钟 token 额度低的账户可用 `AGENT_MAX_INPUT_CHARS` 等变量调小预算。公开部署不设这些变量，访客从 `/agent` 浏览导读或打开 `/agent/replays` 查看完整记录，不会触发模型调用。录制新回放：`npm run agent:record`。
 
 **清空演示数据**：打开应用内 About this project 页面底部的 Demo data 面板。这是全项目唯一会清除存储的入口，需要二次确认，且只删除本项目命名空间下的键。
 
 ## 截图
 
-生产构建实测截图，共 17 张。用 `npm run screenshots` 重新生成——脚本会在每张截图前断言页面已进入 ready 状态，**一个坏掉的页面不会悄悄变成一张转圈的截图**。
+生产构建实测截图，共 19 张。用 `npm run screenshots` 重新生成——脚本会在每张截图前断言页面已进入 ready 状态，**一个坏掉的页面不会悄悄变成一张转圈的截图**。
+
+**Ops Agent**
+
+| [客服工单与依据](docs/screenshots/18-agent-demo.png) | [追问与类别明细](docs/screenshots/19-agent-follow-up.png) |
+|---|---|
 
 **独立站线**
 
@@ -231,12 +237,14 @@ npm run perf
 
 ## 演示路径与讲解提纲
 
-约 7 分钟。应用内 About this project 页面有同一份路径。
+时间有限时，先演示 **Explore Ops Agent → Focus on Ridgeline 2P → Shipping**。件数帮助决定先查哪款商品，原始记录帮助判断具体问题。首轮由 GrowthOS 兜底，追问一次通过。可展开工具清单解释每一步。
+
+完整的工作台路径约 7 分钟。应用内 About this project 页面也有这份路径。
 
 1. **Dashboard（40s）**——先看口径表，不是先看数字。讲点：每个比率只有一个定义，所有模块共用。
 2. **Products → 一个 SKU（60s）**——改标题或 meta，保存，刷新，编辑还在。讲点：写入失败会保留输入，只有成功才显示成功；这次编辑让对应页面的已有审计变成 stale。
 3. **SEO Audit → 重新审计（50s）**——走一条失败的检查项。讲点：给的是理由和证据，不是分数；Unknown 不计入分母。
-4. **GEO Audit（40s）**——讲 readiness 三档。**主动说明**：这测的是页面结构，不是真实 AI 排名，全项目不调用 AI API。
+4. **GEO Audit（40s）**——讲 readiness 三档。**主动说明**：GEO 只评估页面结构，不衡量真实 AI 排名。该模块不调用模型。
 5. **Analytics → Funnel（60s）**——渠道表的 CAC 与 ROAS，然后漏斗。讲点：自然渠道 CAC 是 $0.00 因为没给它分摊成本，这是算术不是结论；最大流失点不等于最大问题（商品页→加购在任何店铺都会丢掉大部分人）。
 6. **Amazon（60s）**——跑 listing 审计，打开被压制的那个 ASIN。讲点：**被压制的 listing 不像草稿那样降权**——草稿还没发布，被压制的是曾经在卖、现在正在丢单；而"主图不合规"排在"listing 被压制"之前不是 bug，**换主图正是解除压制的手段**，可执行的根因排在症状之前。
 7. **Amazon Ads（60s）**——搜索词表的两列：顾客搜的词 vs 我们投的词。讲点：**CVR 的分母是点击，不是会话**，和独立站不可同列；**ACOS 不换算成 ROAS 并排**，归因窗口不同。看一条收割候选和一条否定候选，说明两者都是待验证建议，项目不会自己去改任何出价。
@@ -330,5 +338,6 @@ npm run perf
 | 25 | [Agent 商品范围与证据](docs/25-agent-scope.md) | [报告](docs/reports/dispatch-25.md) |
 | 26 | [Agent 编排器模块化](docs/26-agent-orchestration.md) | [报告](docs/reports/dispatch-26.md) |
 | 27 | [Agent 离线评估](docs/27-agent-evaluation.md) | [报告](docs/reports/dispatch-27.md) |
+| 28 | [Ops Agent 公开演示与组件拆分](docs/28-agent-demo.md) | [报告](docs/reports/dispatch-28.md) |
 
 > 报告是**过程记录**，写的是当时实测到的数字。数据集在 Dispatch 6、8、11 调整过，所以早期报告里的某些数值与当前不同——这是刻意保留的，回改会把"当时确实测到这个数"变成事后修饰。当前数值以最新报告和应用本身为准。

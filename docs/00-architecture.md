@@ -434,3 +434,10 @@ WebKit 可能在上一笔 localStorage 变更传播前交出 Web Lock。浏览�
 `scenarios.ts` 声明预期。`judge.ts` 根据已执行参数重新读取只读工具结果，复用领域渲染函数核对事实句与所属发现，另用固定数字检查漏答。`metrics.ts` 复用回放的首次通过判定。`report.ts` 生成分组统计和可比较的数据。历史回放只经 `listReplays` 读取，不发起模型请求、不重新执行录制。
 
 检查在 CI 的 Node 24 任务中自动运行。只有忽略提交的 `reports/agent-eval/` 下的三个报告文件作为评估附件。线上不引入评估模块或数据写入能力。
+
+## 实施记录更新（Dispatch 28 · Ops Agent 公开演示与组件拆分）
+
+- 服务端页面 `src/app/agent/page.tsx` 复用 API 的 `resolveLiveModel`。关闭或配置不完整时仅渲染录制导读。URL 可以要求预览导读，不能打开实时权限。实时 API 仍独立校验开关。
+- `src/services/agent/demo.ts` 从 `findReplay` 校验过的真实录制中按固定场景选取轮次，在回答引用范围内检查日期、单位和业务维度，投影出图表和证据链接。未重新计算漏斗转化率，未改工具权限和录制格式。
+- `GuidedDemoView` 为服务端组件，通过链接切换场景和追问。完整对话与实时回答共享 `TurnView`。只有实时页的 `useAgentConversation` 管理草稿、浏览器数据快照、流式事件、重试和取消。原始回放继续通过 `publicTurn` 选择展示字段。
+- [演示步骤与维护说明](28-agent-demo.md)及[验收报告](reports/dispatch-28.md)。

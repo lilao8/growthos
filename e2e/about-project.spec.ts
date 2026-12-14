@@ -32,7 +32,10 @@ test('it explains the chain, the modules and the limits', async ({ page }) => {
 
   // The claims that must never quietly disappear from a portfolio piece.
   const limits = page.getByTestId('about-limitations');
-  await expect(limits).toContainText('No AI API is called anywhere');
+  await expect(limits).toContainText('The GEO audit makes no model calls');
+  await expect(limits).toContainText('The public demo replays saved conversations without calling a model');
+  await expect(limits).toContainText('Live questions require an explicitly enabled provider');
+  await expect(limits).toContainText('cannot send replies or change recommendations');
   await expect(limits).toContainText('Nothing here is a real business result');
   await expect(limits).toContainText('last-touch and single-channel');
   await expect(limits).toContainText('no refund concept');
@@ -50,6 +53,8 @@ test('every module is linked from the about page', async ({ page }) => {
     'analytics',
     'funnel',
     'recommendations',
+    'support-feedback',
+    'ops-agent',
   ]) {
     await expect(
       page.getByTestId(`about-link-${slug}`),
@@ -86,7 +91,11 @@ test('backing out of the reset keeps the data', async ({ page }) => {
   await gotoReady(page, '/seo');
   await page.getByTestId('run-all-audits').click();
   await expect(page.getByTestId('run-all-message')).toContainText(/Audited/);
-  const score = await page.getByTestId('seo-metric-score-value').innerText();
+  // The success message precedes the async reload of the aggregate score.
+  // Capture a real baseline so a reset to N/A could never pass this test.
+  const metric = page.getByTestId('seo-metric-score-value');
+  await expect(metric).toHaveText(/^\d+$/);
+  const score = await metric.innerText();
 
   await gotoReady(page, '/about-project');
   await page.getByTestId('reset-start').click();
