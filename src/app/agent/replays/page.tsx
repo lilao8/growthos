@@ -14,7 +14,9 @@ export default function ReplaysPage() {
       <PageHeader
         title="Ops Agent replays"
         description="Recorded conversations with the agent, frozen as they ran: the questions, the tools it called, the figures it cited and its answer. Viewing them calls no model."
-      />
+      >
+        <Link href="/agent?view=demo" className="text-sm font-medium text-accent hover:underline">Explore guided demo</Link>
+      </PageHeader>
       <div className="flex flex-col gap-4" data-testid="replays-ready">
         {replays.length === 0 ? (
           <EmptyBlock title="No recorded runs yet" description="Replays appear here once a run has been recorded with npm run agent:record." />

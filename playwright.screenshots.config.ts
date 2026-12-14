@@ -23,11 +23,13 @@ export default defineConfig({
   webServer: {
     command: `npm run build && npx next start --port ${PORT}`,
     url: BASE_URL,
-    reuseExistingServer: true,
+    reuseExistingServer: false,
     timeout: 240_000,
     stdout: 'ignore',
     env: {
       NEXT_PUBLIC_GROWTHOS_STORAGE_NAMESPACE: 'growthos.screenshots',
+      AGENT_LIVE_ENABLED: 'false',
+      OPENAI_API_KEY: '',
     },
   },
 });

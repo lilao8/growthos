@@ -122,7 +122,7 @@ export const NAV_ITEMS: readonly NavItem[] = [
     href: '/agent',
     label: 'Ops Agent',
     purpose:
-      'Ask in plain language; a read-only agent queries channels, funnel, products and audits and cites every figure.',
+      'Explore recorded answers and follow the evidence to support tickets, funnel steps and product results.',
     channel: 'Storefront',
     question:
       'Over the last 30 days, what should the storefront look into first?',

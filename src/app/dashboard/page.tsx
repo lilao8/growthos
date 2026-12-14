@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { DashboardView } from '@/components/dashboard/dashboard-view';
 import { SeoHealthView } from '@/components/dashboard/seo-health-view';
 import { GeoHealthView } from '@/components/dashboard/geo-health-view';
@@ -26,13 +27,20 @@ export default async function DashboardPage({
         title="Dashboard"
         description={`Headline performance for ${DEMO_BRAND} (${DEMO_MARKET}, USD).`}
       >
-        <p
-          className="rounded-md border border-[var(--color-line)] px-3 py-2 text-xs text-[var(--color-ink-muted)]"
-          data-testid="dashboard-window"
-        >
-          {formatDateRange(DEMO_WINDOW.start, DEMO_WINDOW.end)} ·{' '}
-          {DEMO_WINDOW.days} days · UTC
-        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href="/agent?view=demo" data-testid="dashboard-agent-demo"
+            className="inline-flex items-center gap-2 rounded-md bg-accent px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800">
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="currentColor"><path d="M3 1l10 6-10 6z"/></svg>
+            Explore Ops Agent
+          </Link>
+          <p
+            className="rounded-md border border-[var(--color-line)] px-3 py-2 text-xs text-[var(--color-ink-muted)]"
+            data-testid="dashboard-window"
+          >
+            {formatDateRange(DEMO_WINDOW.start, DEMO_WINDOW.end)} ·{' '}
+            {DEMO_WINDOW.days} days · UTC
+          </p>
+        </div>
       </PageHeader>
       <DashboardView mode={mode} />
       <SeoHealthView mode={mode} />

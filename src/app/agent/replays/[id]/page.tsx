@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { TurnView } from '@/components/agent/agent-view';
+import { TurnView } from '@/components/agent/turn-view';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { PageHeader } from '@/components/ui/page-header';
@@ -25,15 +25,17 @@ export default async function ReplayPage({ params }: ReplayPageProps) {
 
   return (
     <>
-      <PageHeader title={replay.title} description={`A recorded run, replayed from what was saved on ${replay.recordedAt.slice(0, 10)}. Nothing on this page calls a model.`} />
+      <PageHeader title={replay.title} description={`A recorded run, replayed from what was saved on ${replay.recordedAt.slice(0, 10)}. Nothing on this page calls a model.`}>
+        <Link href="/agent?view=demo" className="text-sm font-medium text-accent hover:underline">Explore guided demo</Link>
+      </PageHeader>
       <div className="flex flex-col gap-6" data-testid="replay-ready">
         <Card testId="replay-source">
           <CardHeader
             title={live ? 'Real model run' : 'Scripted stand-in run'}
             description={
               live
-                ? `Answered by ${replay.model} on the seed demo catalogue (data ending ${replay.demoAsOf}). Figures were computed by GrowthOS tools and checked before display.`
-                : `Answered by the scripted stand-in (${replay.model}) used in tests and demos. It is not a language model.`
+                ? `Recorded with ${replay.model} on the seed demo catalogue (data ending ${replay.demoAsOf}). Figures were computed by GrowthOS tools and checked before display.`
+                : `Recorded with the scripted stand-in (${replay.model}) used in tests and demos. It is not a language model.`
             }
           >
             <Badge tone={live ? 'accent' : 'muted'}>{live ? 'Real model' : 'Scripted'}</Badge>

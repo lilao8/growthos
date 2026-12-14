@@ -120,6 +120,13 @@ test('capture the demo path', async ({ page }) => {
   await page.goto('/about-project');
   await expect(page.getByTestId('about-chain')).toBeVisible();
   await shoot(page, '15-about-project');
+
+  await page.goto('/agent?view=demo');
+  await expect(page.getByTestId('demo-evidence').getByRole('link')).toHaveCount(3);
+  await shoot(page, '18-agent-demo');
+  await page.getByTestId('demo-follow-up').click();
+  await expect(page.getByTestId('demo-evidence')).toContainText('Shipping');
+  await shoot(page, '19-agent-follow-up');
 });
 
 test('capture the mobile layout', async ({ page }) => {
